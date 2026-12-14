@@ -41,13 +41,14 @@ func New(db *sql.DB, c config.Config) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
-			if r.Method == http.MethodPost && r.Header.Get("Origin") != origin {
+			if r.Method != "GET" && r.Method != "HEAD" && r.URL.Path != "/api/webhooks/whisparr" && r.Header.Get("Origin") != origin {
 				w.WriteHeader(403)
 				return
 			}
 			next.ServeHTTP(w, r)
 		})
 	})
+	s.registerImport(r, c.Vault)
 	r.Get("/api/health", s.health)
 	r.Post("/api/auth/login", s.login)
 	r.Post("/api/auth/logout", s.logout)

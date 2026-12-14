@@ -2,16 +2,26 @@ import { env } from '$env/dynamic/private';
 import { error, type RequestHandler } from '@sveltejs/kit';
 
 const read =
-  /^(health|auth\/me|home|search|suggest|photos|(?:studios|performers)(?:\/\d+)?|scenes\/\d+(?:\/playback)?|media\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*(?:\.[a-zA-Z0-9]+)?)$/;
-const write = /^(auth\/(?:login|logout)|scenes\/\d+\/(?:interaction|tags))$/;
+  /^(admin\/whisparr(?:\/status)?|health|auth\/me|home|search|suggest|photos|(?:studios|performers)(?:\/\d+)?|scenes\/\d+(?:\/playback)?|media\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*(?:\.[a-zA-Z0-9]+)?)$/;
+const write =
+  /^(webhooks\/whisparr|admin\/whisparr(?:\/(?:test|sync))?|auth\/(?:login|logout)|scenes\/\d+\/(?:interaction|tags))$/;
 
 const proxy: RequestHandler = async ({ request, params, url }) => {
   const path = params.path ?? '';
-  const post = request.method === 'POST';
+  const post = !['GET', 'HEAD'].includes(request.method);
+  if (['PUT', 'DELETE'].includes(request.method) && path !== 'admin/whisparr')
+    error(404);
   if (!(post ? write : read).test(path)) error(404);
   const media = path.startsWith('media/');
   const headers = new Headers();
-  for (const key of ['origin', 'content-type', 'cookie', 'range', 'if-range']) {
+  for (const key of [
+    'origin',
+    'content-type',
+    'cookie',
+    'x-webhook-token',
+    'range',
+    'if-range',
+  ]) {
     const value = request.headers.get(key);
     if (value) headers.set(key, value);
   }
@@ -64,3 +74,5 @@ const proxy: RequestHandler = async ({ request, params, url }) => {
 };
 export const GET = proxy;
 export const POST = proxy;
+export const PUT = proxy;
+export const DELETE = proxy;

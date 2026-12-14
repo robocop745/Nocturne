@@ -1,0 +1,201 @@
+package scanner
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"nocturne/internal/imaging"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Info struct {
+	Duration, FPS float64
+	Bitrate       int64
+	Width, Height int
+	Video, Audio  string
+	Pictures      []Picture
+}
+type Picture struct {
+	Path, Thumbnail      string
+	Width, Height, Order int
+}
+type Mapping struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+func Resolve(path string, ms []Mapping) (string, error) {
+	best := -1
+	var local string
+	path = filepath.Clean(path)
+	for _, m := range ms {
+		from := filepath.Clean(m.From)
+		if !filepath.IsAbs(from) || !filepath.IsAbs(m.To) {
+			continue
+		}
+		rel, e := filepath.Rel(from, path)
+		if e == nil && filepath.IsLocal(rel) && len(from) > best {
+			best = len(from)
+			local = filepath.Join(m.To, rel)
+		}
+	}
+	if len(ms) == 0 {
+		local = path
+	}
+	if !strings.HasPrefix(local, "/media/") {
+		return "", errors.New("unmapped media path")
+	}
+	return local, nil
+}
+func probe(ctx context.Context, f *os.File) (Info, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	var m Info
+	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm,avi,mpeg,mpegts,flv,asf,ogg,jpeg_pipe,png_pipe,webp_pipe,image2", "-show_streams", "-show_format", "-of", "json", "/proc/self/fd/3")
+	cmd.ExtraFiles = []*os.File{f}
+	data, e := cmd.Output()
+	if e != nil {
+		return m, e
+	}
+	var v struct {
+		Format struct {
+			Duration string
+			Rate     string `json:"bit_rate"`
+		}
+		Streams []struct {
+			Width, Height int
+			Kind          string `json:"codec_type"`
+			Codec         string `json:"codec_name"`
+			FPS           string `json:"avg_frame_rate"`
+		}
+	}
+	if e = json.Unmarshal(data, &v); e != nil {
+		return m, e
+	}
+	m.Duration, _ = strconv.ParseFloat(v.Format.Duration, 64)
+	m.Bitrate, _ = strconv.ParseInt(v.Format.Rate, 10, 64)
+	for _, s := range v.Streams {
+		if s.Kind == "audio" && m.Audio == "" {
+			m.Audio = s.Codec
+		}
+		if s.Kind == "video" && m.Video == "" {
+			m.Width, m.Height, m.Video = s.Width, s.Height, s.Codec
+			a, b, _ := strings.Cut(s.FPS, "/")
+			x, _ := strconv.ParseFloat(a, 64)
+			y, _ := strconv.ParseFloat(b, 64)
+			if y > 0 {
+				m.FPS = x / y
+			}
+		}
+	}
+	if m.Width <= 0 || m.Height <= 0 {
+		return m, errors.New("no video stream")
+	}
+	return m, nil
+}
+
+var digits = regexp.MustCompile("[0-9]+|[^0-9]+")
+
+func natural(a, b string) bool {
+	x, y := digits.FindAllString(strings.ToLower(a), -1), digits.FindAllString(strings.ToLower(b), -1)
+	for i := 0; i < min(len(x), len(y)); i++ {
+		u, v := x[i], y[i]
+		if u == v {
+			continue
+		}
+		if u[0] >= '0' && u[0] <= '9' && v[0] >= '0' && v[0] <= '9' {
+			u, v = strings.TrimLeft(u, "0"), strings.TrimLeft(v, "0")
+			if len(u) != len(v) {
+				return len(u) < len(v)
+			}
+			if u == v {
+				continue
+			}
+		}
+		return u < v
+	}
+	if len(x) == len(y) {
+		return a < b
+	}
+	return len(x) < len(y)
+}
+func read(root *os.Root, path string) ([]os.DirEntry, error) {
+	f, e := root.Open(path)
+	if e != nil {
+		return nil, e
+	}
+	defer f.Close()
+	return f.ReadDir(-1)
+}
+func Scan(ctx context.Context, base, path string, cache imaging.Cache) (Info, error) {
+	root, e := os.OpenRoot(base)
+	if e != nil {
+		return Info{}, e
+	}
+	defer root.Close()
+	rel := strings.TrimPrefix(path, "/media/")
+	f, e := root.Open(rel)
+	if e != nil {
+		return Info{}, e
+	}
+	defer f.Close()
+	m, e := probe(ctx, f)
+	if e != nil {
+		return m, e
+	}
+	parent := filepath.Dir(rel)
+	dirs, e := read(root, parent)
+	if e != nil {
+		return m, e
+	}
+	for _, d := range dirs {
+		if !d.IsDir() {
+			continue
+		}
+		switch strings.ToLower(d.Name()) {
+		case "pictures", "photos", "images", "gallery":
+		default:
+			continue
+		}
+		folder := filepath.Join(parent, d.Name())
+		files, e := read(root, folder)
+		if e != nil {
+			return m, e
+		}
+		sort.Slice(files, func(i, j int) bool { return natural(files[i].Name(), files[j].Name()) })
+		for i, item := range files {
+			if !item.Type().IsRegular() {
+				continue
+			}
+			switch strings.ToLower(filepath.Ext(item.Name())) {
+			case ".jpeg", ".jpg", ".png", ".webp", ".avif":
+			default:
+				continue
+			}
+			p := filepath.Join(folder, item.Name())
+			img, e := root.Open(p)
+			if e != nil {
+				return m, e
+			}
+			info, e := probe(ctx, img)
+			if e != nil {
+				img.Close()
+				return m, e
+			}
+			thumb, e := cache.Convert(ctx, img, 400)
+			img.Close()
+			if e != nil {
+				return m, e
+			}
+			m.Pictures = append(m.Pictures, Picture{"/media/" + p, thumb, info.Width, info.Height, i})
+		}
+	}
+	return m, nil
+}

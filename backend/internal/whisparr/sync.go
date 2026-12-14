@@ -1,0 +1,301 @@
+package whisparr
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"nocturne/internal/crypto"
+	"nocturne/internal/imaging"
+	"nocturne/internal/scanner"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Status struct {
+	Queued    int    `json:"queued"`
+	Running   bool   `json:"running"`
+	Processed int    `json:"processed"`
+	Failed    int    `json:"failed"`
+	Error     string `json:"error,omitempty"`
+}
+type job struct {
+	instance, id, file int64
+	event              string
+}
+type Worker struct {
+	queue []job
+	DB    *sql.DB
+	Vault *crypto.Vault
+	Cache imaging.Cache
+	Root  string
+	mu    sync.Mutex
+	state Status
+}
+
+func (w *Worker) Instance(ctx context.Context, id int64) (Instance, error) {
+	var i Instance
+	var data, m []byte
+	i.ID = id
+	e := w.DB.QueryRowContext(ctx, "SELECT url,api_key_encrypted,mappings FROM whisparr_instances WHERE id=$1", id).Scan(&i.URL, &data, &m)
+	if e != nil {
+		return i, e
+	}
+	if e = json.Unmarshal(m, &i.Mappings); e != nil {
+		return i, e
+	}
+	i.Key, e = w.Vault.Open(id, data)
+	return i, e
+}
+func (w *Worker) Status() Status { w.mu.Lock(); defer w.mu.Unlock(); return w.state }
+func (w *Worker) Start(instance, id, file int64, event string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	task := job{instance, id, file, event}
+	if w.state.Running {
+		if id == 0 || len(w.queue) >= 256 {
+			return false
+		}
+		w.queue = append(w.queue, task)
+		w.state.Queued = len(w.queue)
+		return true
+	}
+	w.state = Status{Running: true}
+	go w.drain(task)
+	return true
+}
+func (w *Worker) drain(task job) {
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Hour)
+		err := w.run(ctx, task.instance, task.id, task.file, task.event)
+		cancel()
+		w.mu.Lock()
+		if err != nil {
+			w.state.Failed++
+			w.state.Error = "sync failed: check instance, credentials and metadata"
+		}
+		if len(w.queue) == 0 {
+			w.state.Running = false
+			w.mu.Unlock()
+			return
+		}
+		task = w.queue[0]
+		w.queue = w.queue[1:]
+		w.state.Queued = len(w.queue)
+		w.mu.Unlock()
+	}
+}
+
+type refs struct {
+	tags    map[int64]string
+	people  map[string]person
+	studios map[string]studio
+}
+
+func (w *Worker) run(ctx context.Context, instance, id, file int64, event string) error {
+	i, e := w.Instance(ctx, instance)
+	if e != nil {
+		return e
+	}
+	if event == "MovieFileDelete" {
+		_, e = w.DB.ExecContext(ctx, "DELETE FROM scenes WHERE instance_id=$1 AND whisparr_id=$2 AND ($3::bigint=0 OR file_id=$3)", instance, id, file)
+		return e
+	}
+	var movies []movie
+	if id == 0 {
+		e = i.get(ctx, "movie", &movies)
+	} else {
+		var m movie
+		e = i.get(ctx, fmt.Sprintf("movie/%d", id), &m)
+		if m.ID != id {
+			return errors.New("id mismatch")
+		}
+		movies = []movie{m}
+	}
+	if e != nil {
+		return e
+	}
+	var tags []struct {
+		ID    int64
+		Label string
+	}
+	var people []person
+	var studios []studio
+	if e = i.get(ctx, "tag", &tags); e != nil {
+		return e
+	}
+	if e = i.get(ctx, "performer", &people); e != nil {
+		return e
+	}
+	if e = i.get(ctx, "studio", &studios); e != nil {
+		return e
+	}
+	refs := refs{map[int64]string{}, map[string]person{}, map[string]studio{}}
+	for _, t := range tags {
+		refs.tags[t.ID] = t.Label
+	}
+	for _, p := range people {
+		if p.ForeignID != "" {
+			refs.people[p.ForeignID] = p
+		}
+	}
+	for _, s := range studios {
+		if s.ForeignID != "" {
+			refs.studios[s.ForeignID] = s
+		}
+	}
+	for _, m := range movies {
+		// Eros may omit the nullable flag while returning a concrete movieFile.
+		if (m.HasFile != nil && !*m.HasFile) || (m.HasFile == nil && m.MovieFileID == 0 && m.MovieFile.ID == 0 && m.MovieFile.Path == "" && m.MovieFile.RelativePath == "") {
+			continue
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		err := w.importMovie(ctx, i, m, refs)
+		w.mu.Lock()
+		if err != nil {
+			w.state.Failed++
+			w.state.Error = fmt.Sprintf("movie %d: %s", m.ID, err)
+		} else {
+			w.state.Processed++
+		}
+		w.mu.Unlock()
+	}
+	return nil
+}
+func first(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+var uuid = regexp.MustCompile("(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+func stash(s string) any {
+	if uuid.MatchString(s) {
+		return s
+	}
+	return nil
+}
+func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs) error {
+	if m.ID <= 0 {
+		return errors.New("invalid id")
+	}
+	raw := m.MovieFile.Path
+	if raw == "" && filepath.IsLocal(m.MovieFile.RelativePath) {
+		raw = filepath.Join(m.Path, m.MovieFile.RelativePath)
+	}
+	path, e := scanner.Resolve(raw, i.Mappings)
+	if e != nil {
+		return e
+	}
+	info, e := scanner.Scan(ctx, w.Root, path, w.Cache)
+	if e != nil {
+		return errors.New("media scan failed")
+	}
+	images := append(m.Images, image{CoverType: "poster", RemoteURL: m.RemotePoster})
+	poster := i.cover(ctx, w.Cache, images, "poster", 1000)
+	fanart := i.cover(ctx, w.Cache, images, "fanart", 1920)
+	studio := r.studios[m.StudioForeignID]
+	studioName := first(m.StudioTitle, studio.Title, studio.Name)
+	studioImage := i.cover(ctx, w.Cache, studio.Images, "", 600)
+	type performer struct {
+		person
+		ref, display, photo string
+	}
+	var cast []performer
+	for _, c := range m.Credits {
+		ref := first(c.PerformerForeignID, c.Performer.ForeignID)
+		p := r.people[ref]
+		name := first(p.FullName, p.Name, c.Performer.Name, c.Performer.FullName)
+		if name == "" {
+			continue
+		}
+		p.Gender = first(p.Gender, c.Performer.Gender)
+		p.StashID = first(p.StashID, c.Performer.StashID, ref)
+		if len(p.Aliases) == 0 {
+			p.Aliases = c.Performer.Aliases
+		}
+		if p.Aliases == nil {
+			p.Aliases = []string{}
+		}
+		cast = append(cast, performer{p, first(ref, "name:"+name), name, i.cover(ctx, w.Cache, append(p.Images, c.Performer.Images...), "", 500)})
+	}
+	if m.MovieFileID == 0 {
+		m.MovieFileID = m.MovieFile.ID
+	}
+	tx, e := w.DB.BeginTx(ctx, nil)
+	if e != nil {
+		return errors.New("database unavailable")
+	}
+	defer tx.Rollback()
+	var failure error
+	exec := func(q string, args ...any) {
+		if failure == nil {
+			_, failure = tx.ExecContext(ctx, q, args...)
+		}
+	}
+	key := func(q string, args ...any) int64 {
+		var k int64
+		if failure == nil {
+			failure = tx.QueryRowContext(ctx, q, args...).Scan(&k)
+		}
+		return k
+	}
+	var studioID any
+	if studioName != "" {
+		studioID = key(`INSERT INTO studios(name,external_ref,stash_id,image) VALUES($1,$2,$3,NULLIF($4,''))
+ ON CONFLICT(external_ref) DO UPDATE SET name=excluded.name,image=coalesce(excluded.image,studios.image) RETURNING id`, studioName, first(m.StudioForeignID, "name:"+studioName), stash(m.StudioForeignID), studioImage)
+	}
+	sid := key(`INSERT INTO scenes(instance_id,whisparr_id,title,path,duration_seconds,width,height,video_codec,audio_codec,bitrate,fps,release_date,stash_id,studio_id,has_pictures,picture_count,poster,fanart,description,file_id)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,'')::date,$13,$14,$15,$16,NULLIF($17,''),NULLIF($18,''),$19,$20)
+ ON CONFLICT(instance_id,whisparr_id) DO UPDATE SET title=excluded.title,path=excluded.path,duration_seconds=excluded.duration_seconds,width=excluded.width,height=excluded.height,video_codec=excluded.video_codec,audio_codec=excluded.audio_codec,bitrate=excluded.bitrate,fps=excluded.fps,release_date=excluded.release_date,stash_id=excluded.stash_id,studio_id=excluded.studio_id,has_pictures=excluded.has_pictures,picture_count=excluded.picture_count,poster=coalesce(excluded.poster,scenes.poster),fanart=coalesce(excluded.fanart,scenes.fanart),description=excluded.description,file_id=excluded.file_id RETURNING id`, i.ID, m.ID, m.Title, path, info.Duration, info.Width, info.Height, info.Video, info.Audio, info.Bitrate, info.FPS, strings.Split(m.ReleaseDate, "T")[0], stash(first(m.StashID, m.ForeignID)), studioID, len(info.Pictures) > 0, len(info.Pictures), poster, fanart, m.Overview, m.MovieFileID)
+	exec("DELETE FROM scene_performers WHERE scene_id=$1", sid)
+	for _, p := range cast {
+		aliases, _ := json.Marshal(p.Aliases)
+		pid := key(`INSERT INTO performers(name,external_ref,stash_id,aliases,gender,image) VALUES($1,$2,$3,$4,$5,NULLIF($6,'')) ON CONFLICT(external_ref) DO UPDATE SET name=excluded.name,aliases=excluded.aliases,gender=excluded.gender,image=coalesce(excluded.image,performers.image),stash_id=excluded.stash_id RETURNING id`, p.display, p.ref, stash(p.StashID), string(aliases), p.Gender, p.photo)
+		exec("INSERT INTO scene_performers VALUES($1,$2) ON CONFLICT DO NOTHING", sid, pid)
+	}
+	exec("DELETE FROM scene_tags st USING tags t WHERE st.scene_id=$1 AND t.id=st.tag_id AND t.source<>'custom'", sid)
+	link := func(source, name, external string, instance any) {
+		tid := key(`INSERT INTO tags(source,name,external_id,instance_id) VALUES($1,$2,$3,$4) ON CONFLICT(source,instance_id,external_id) WHERE external_id IS NOT NULL DO UPDATE SET name=excluded.name RETURNING id`, source, name, external, instance)
+		exec("INSERT INTO scene_tags VALUES($1,$2) ON CONFLICT DO NOTHING", sid, tid)
+	}
+	for _, name := range m.Genres {
+		if name = strings.TrimSpace(name); name != "" {
+			link("stashdb", name, strings.ToLower(name), nil)
+		}
+	}
+	for _, id := range m.Tags {
+		if name := r.tags[id]; name != "" {
+			link("whisparr", name, fmt.Sprint(id), i.ID)
+		}
+	}
+	sets := map[string]int64{}
+	for _, p := range info.Pictures {
+		dir := filepath.Dir(p.Path)
+		if sets[dir] == 0 {
+			sets[dir] = key("INSERT INTO picture_sets(scene_id,directory) VALUES($1,$2) ON CONFLICT(scene_id,directory) DO UPDATE SET directory=excluded.directory RETURNING id", sid, dir)
+		}
+		exec(`INSERT INTO pictures(set_id,path,width,height,thumbnail_webp_path,ordinal) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(set_id,path) DO UPDATE SET width=excluded.width,height=excluded.height,ordinal=excluded.ordinal,thumbnail_webp_path=excluded.thumbnail_webp_path`, sets[dir], p.Path, p.Width, p.Height, p.Thumbnail, p.Order)
+	}
+	paths := []string{}
+	for _, p := range info.Pictures {
+		paths = append(paths, p.Path)
+	}
+	list, _ := json.Marshal(paths)
+	exec("DELETE FROM pictures p USING picture_sets s WHERE s.scene_id=$1 AND s.id=p.set_id AND p.path NOT IN (SELECT jsonb_array_elements_text($2::jsonb))", sid, string(list))
+	exec("DELETE FROM picture_sets s WHERE scene_id=$1 AND NOT EXISTS(SELECT FROM pictures WHERE set_id=s.id)", sid)
+	if failure != nil || tx.Commit() != nil {
+		return errors.New("database upsert failed")
+	}
+	return nil
+}

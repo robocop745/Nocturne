@@ -15,13 +15,13 @@ Unraid kann jedes Image einzeln im selben benutzerdefinierten Netzwerk starten. 
 
 ## 2. Relationales Modell
 
-Die ausführbare Definition liegt in backend/migrations/001_init.up.sql. Lokale IDs sind bigint, Zeiten timestamptz, Laufzeiten Sekunden. Externe IDs ersetzen keine lokalen Schlüssel.
+Die ausführbare Definition liegt in backend/migrations/001_init.up.sql und backend/migrations/002_whisparr.up.sql. Lokale IDs sind bigint, Zeiten timestamptz, Laufzeiten Sekunden. Externe IDs ersetzen keine lokalen Schlüssel.
 
 - users enthält eindeutige Namen ohne Beachtung der Großschreibung, Argon2id-PHC-Hash, Rolle admin oder user und optional verschlüsseltes TOTP-Secret. sessions speichert SHA-256-Digests zufälliger Sitzungstoken und absolutes Ablaufdatum. Löschen eines Kontos entfernt Sitzungen und persönliche Daten.
 - whisparr_instances trennt Basis-URL und API-Schlüssel. Für Schlüssel und TOTP je einen AES-256-GCM-Umschlag aus Version, frischem 96-Bit-Nonce, Chiffrat und Authentifizierungstag speichern. Tabellenname und Datensatz-ID als AAD binden. Hauptschlüssel außerhalb der DB verwalten und bei Rotation neu verschlüsseln.
 - scenes ist pro Instanz und Whisparr-ID eindeutig. StashID dient dem instanzübergreifenden Abgleich. Titel, Release-Datum, absoluter Containerpfad, Dauer, Breite, Höhe, Audio-/Videocodec und Studio-FK beschreiben das Medium. studios und performers halten Anzeigenamen und optionale StashIDs. scene_performers und scene_tags bilden n:m mit Rückwärtsindizes ab.
 - tags trennt stashdb (Inhalt), whisparr (System, je Instanz) und custom (privat, je Eigentümer). user_tag_rules ordnet einem Konto Inhalts-Tags als allow oder deny zu. Jeder deny-Treffer sperrt die Szene. Bei aktiver Whitelist muss mindestens ein erlaubtes Tag passen, auch nach Löschung des letzten erlaubten Tags bleibt die Liste aktiv. Ohne Regeln ist der Zugriff frei. Private Labels ändern keine Rechte. Adminrechte für Verwaltung umgehen keine Medienfilter.
-- picture_sets gruppiert pro Szene Unterordner. Der spätere Scanner prüft ausschließlich ./Pictures und ./photos neben der Videodatei, verwirft Symlink-Ausbrüche und aktualisiert pictures samt Dimensionen und WebP-Thumbnail-Pfad idempotent. govips erzeugt orientierungskorrigierte Derivate im Cache. has_pictures wird beim Scan in derselben Transaktion aus vorhandenen Bildern neu berechnet.
+- picture_sets gruppiert pro Szene Unterordner. Der Scanner prüft Pictures, Photos, Images und Gallery ohne Beachtung der Großschreibung neben der Videodatei, verwirft Symlink-Ausbrüche und aktualisiert pictures samt Dimensionen und WebP-Thumbnail-Pfad idempotent. Der Go-Wrapper um die FFmpeg-CLI erzeugt WebP-Derivate im Cache. has_pictures wird beim Scan in derselben Transaktion aus vorhandenen Bildern neu berechnet.
 - user_scene_interactions enthält je Konto und Szene genau einen Stand mit Fortschritt, Anzahl abgeschlossener Wiedergaben, Favorit, optionalen 1–5 Sternen und Änderungszeit. Weiterschauen liest positive Fortschritte nach Aktualität. Bei Abschluss atomar Zähler erhöhen und Fortschritt zurücksetzen.
 
 ## 3. Suche
@@ -48,18 +48,18 @@ Spätere Medien-URLs per HMAC-SHA256 über Methode, kanonischen Ressourcenbezeic
 ## 6. Roadmap
 
 - [x] Phase 1 – Schema, Bootstrap, Sitzungen, Health, responsive Shell und Deploymentbasis
-- [ ] Phase 2 – Whisparr-v3-Import, Schlüsselverwaltung, inkrementeller Abgleich
+- [x] Phase 2 – Whisparr-v3-Import, Schlüsselverwaltung, inkrementeller Abgleich
 - [ ] Phase 3 – Suche, Facetten, RBAC, Administration und TOTP
 - [ ] Phase 4 – Player, Direct Play, HLS, NVENC und Trickplay
 - [x] Phase 5 – Desktop- und Mobile-Frontend, Player, Fotogalerie und PWA gegen den unten definierten Vertrag
-- [ ] Integration – Medien-API, govips-Derivate und persistente Interaktionen mit dem Go-Backend verifizieren
+- [ ] Integration – Video-API und persistente Interaktionen mit dem Go-Backend verifizieren
 - [ ] Phase 6 – Lasttests, Sicherheitsprüfung, Wiederherstellung und Unraid-Release
 
 ## 7. Phase 5 – Webclient und Schnittstellen
 
 ### Stand und Grenzen
 
-Der geprüfte Go-Stand bietet GET /api/health, POST /api/auth/login, POST /api/auth/logout und GET /api/auth/me. Phasen 2–4 sind im Repository noch offen. Die folgenden Medienrouten sind der **vom Webclient erwartete Vertrag**. Bis zur serverseitigen Implementierung zeigt der Client bei fehlenden Listenrouten eine Meldung an. Es gibt keine Testdaten im Produktivbetrieb. Das Admin-Menü ist auf den Systemstatus beschränkt. Der Server bleibt für Sitzung, Objektberechtigungen, Facetten, persönliche Daten und Signaturen verantwortlich.
+Der geprüfte Go-Stand bietet GET /api/health, POST /api/auth/login, POST /api/auth/logout und GET /api/auth/me. Phase 2 stellt zusätzlich den Import, GET /api/photos, GET /api/scenes/{id} und signierte Bildabrufe bereit. Suche, Home-Reihen, Verzeichnisse, persönliche Schreibzugriffe und Videostreaming bleiben für Phase 3 und 4 offen. Die folgenden Medienrouten sind der **vom Webclient erwartete Vertrag**. Bis zur serverseitigen Implementierung zeigt der Client bei fehlenden Listenrouten eine Meldung an. Es gibt keine Testdaten im Produktivbetrieb. Das Admin-Menü ist auf den Systemstatus beschränkt. Der Server bleibt für Sitzung, Objektberechtigungen, Facetten, persönliche Daten und Signaturen verantwortlich.
 
 ### Navigation und Zustand
 
@@ -107,3 +107,37 @@ npm test
 ```
 
 Alternativ CHROMIUM_PATH auf ein vorhandenes Chromium setzen und den Browser-Download auslassen. Playwright startet den Produktionsbuild und einen separaten Testserver auf Loopback-Ports 4186/4187. Der Server erzeugt ein synthetisches Testvideo per FFmpeg und simuliert API-Antworten einschließlich der Startzeit eines Transcodes. Diese Tests prüfen die Client-Integration. Die Abnahme mit echtem Meilisearch-Index, NVENC, Rechteprüfung und Safari auf iOS steht aus.
+
+## 8. Phase 2 – Eros-Import und Fotos
+
+### Instanzverwaltung
+
+Alle Admin-Routen erfordern eine gültige Admin-Sitzung, bei Änderungen zusätzlich den exakten PUBLIC_ORIGIN als Origin-Header. Der Proxy akzeptiert die folgenden Routen. Es gibt noch kein Konfigurationsformular.
+
+| Anfrage | Antwort und Wirkung |
+|---|---|
+| GET /api/admin/whisparr | 200, Array mit id, url und mappings ohne Zugangsdaten |
+| POST /api/admin/whisparr | JSON mit url, api_key und mappings. Nach erfolgreichem GET /api/v3/system/status folgt 201 mit instance und einmaligem webhook_token |
+| PUT /api/admin/whisparr | JSON wie POST mit id. Bei gleicher URL darf api_key entfallen. Live-Test vor Speicherung, 200 mit Instanz |
+| DELETE /api/admin/whisparr?id=1 | 204. Löscht Instanz und zugehörige Szenen einschließlich Verknüpfungen und Verlauf aus PostgreSQL. Die Medien bleiben erhalten |
+| POST /api/admin/whisparr/test | JSON mit id oder neuen Zugangsdaten, 204 bei Erfolg, sonst 502 bei fehlgeschlagenem Verbindungstest |
+| POST /api/admin/whisparr/sync | JSON mit id, 202 für asynchronen Vollimport, 409 während eines laufenden Jobs |
+| GET /api/admin/whisparr/status | 200 mit running, queued, processed, failed und optional error für den letzten Durchlauf einschließlich nachfolgender Events |
+| POST /api/webhooks/whisparr | JSON mit eventType, movie.id und ggf. movieFile.id sowie deleteReason. Authentifizierung über X-Webhook-Token statt Sitzung. Test liefert 204, akzeptierte Jobs 202 |
+
+Beispiel für die Instanzkonfiguration (api_key durch den echten Schlüssel ersetzen):
+
+```json
+{"url":"http://whisparr:6969","api_key":"…","mappings":[{"from":"/data/media","to":"/media"}]}
+```
+
+Der längste passende Verzeichnisprefix gewinnt. Ohne Mapping müssen die gelieferten Pfade bereits unter /media liegen. Admin-Ziele sind vertrauenswürdige interne Dienste. Die API folgt keinen Redirects. Nur Anfragen an dieselbe Origin erhalten den API-Key. Externe Cover werden nur über HTTPS von stashdb.org und Subdomains geladen.
+
+### Verarbeitung und Konsistenz
+
+- ENCRYPTION_KEY besteht aus 32 zufälligen Bytes als 64 Hexzeichen. Der versionierte AES-256-GCM-Umschlag bindet den Schlüssel über AAD an die Instanz-ID. Ohne Schlüssel ist die Integration deaktiviert (503). Ein ungültiges Format verhindert den Start. Für Webhooks wird nur der Token-Digest gespeichert.
+- Der Worker liest movie, performer, studio und tag unter /api/v3. Ein explizites hasFile=false schließt den Eintrag aus. Bei fehlendem Flag zählt eine konkrete Dateireferenz. movieFile.path hat Vorrang vor path plus relativePath. Genres werden als StashDB-Inhalt und Tag-IDs als instanzgebundene System-Tags gespeichert. Nur fremdverwaltete Zuordnungen werden ersetzt. Ein Full-Sync aktualisiert verfügbare Dateien, er löscht keine in der Liste fehlenden Szenen.
+- Download und Rename laden movie/{id} gezielt neu. MovieFileDelete entfernt die Szene nur bei passender Dateireferenz, sofern mitgeliefert. Upgrade-Löschungen werden ignoriert, damit der anschließende Download die Szene mit vorhandenen persönlichen Daten aktualisiert. Pro Prozess läuft ein Job mit bis zu 256 nachfolgenden Webhooks im RAM. Bei Überlastung 503 mit Retry-After. Nach einem Neustart abgebrochene Jobs erneut auslösen.
+- Linux mit /proc/self/fd, ffprobe und FFmpeg mit libwebp ist erforderlich. os.Root begrenzt Lesezugriffe auf den Medienbaum. Neben dem Video werden direkt enthaltene JPEG-, PNG-, WebP- und AVIF-Dateien der vier unterstützten Ordner natürlich sortiert. Ein Fehler beim Scan verhindert die teilweise Übernahme der betreffenden Szene. Fehlende Remote-Cover blockieren den Import nicht.
+- Pro Szene werden Metadaten, Relationen und Bilder atomar abgeglichen. Der Cache enthält nach SHA-256 benannte WebP-Dateien mit maximal 400 Pixel Breite für das Grid. Nicht mehr referenzierte Cache-Dateien werden noch nicht automatisch entfernt. Die API liefert keine lokalen Dateipfade. Signierte Bild-URLs sind eine Stunde gültig, an die Sitzung gebunden und nach Prozessneustart ungültig. Jeder Abruf prüft erneut die Tag-Regeln. Das Detail liefert can_tag=false bis zur Implementierung des Schreibendpunkts.
+- Integrationstest ab backend mit TEST_DATABASE_URL für eine separate, wegwerfbare PostgreSQL-17-Datenbank und ./test-import.sh. Der Test erzeugt Medien selbst und verwendet einen lokalen HTTP-Testserver mit Eros-Antworten.

@@ -1,0 +1,199 @@
+package api
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"github.com/go-chi/chi/v5"
+	"net/http"
+	"nocturne/internal/whisparr"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type photoSet struct {
+	ID       int64   `json:"id"`
+	Scene    int64   `json:"scene_id"`
+	Title    string  `json:"title"`
+	Count    int     `json:"count"`
+	Cover    string  `json:"cover"`
+	Pictures []photo `json:"pictures,omitempty"`
+}
+type photo struct {
+	ID        int64  `json:"id"`
+	Width     int    `json:"width"`
+	Height    int    `json:"height"`
+	Thumbnail string `json:"thumbnail"`
+	Original  string `json:"original"`
+}
+type signingKey []byte
+
+func (k signingKey) mac(r *http.Request, path, expiry string) string {
+	c, _ := r.Cookie(cookieName)
+	h := hmac.New(sha256.New, k)
+	fmt.Fprintf(h, "GET\n%s\n%s\n%s", path, expiry, c.Value)
+	return hex.EncodeToString(h.Sum(nil))
+}
+func (k signingKey) url(r *http.Request, kind string, id int64) string {
+	path := fmt.Sprintf("/api/media/%s/%d", kind, id)
+	expiry := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
+	return path + "?expires=" + expiry + "&sig=" + k.mac(r, path, expiry)
+}
+func (s *server) sets(r *http.Request, k signingKey, uid, id int64) ([]photoSet, error) {
+	rows, e := s.db.QueryContext(r.Context(), `SELECT ps.id,s.id,s.title,p.id,p.width,p.height,count(*) OVER(PARTITION BY ps.id)
+ FROM picture_sets ps JOIN scenes s ON s.id=ps.scene_id JOIN pictures p ON p.set_id=ps.id
+ WHERE ($2::bigint=0 OR s.id=$2) AND visible_scene($1,s.id)
+ ORDER BY ps.added_at DESC,ps.id,p.ordinal,p.id`, uid, id)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	sets := []photoSet{}
+	for rows.Next() {
+		var set photoSet
+		var p photo
+		if e = rows.Scan(&set.ID, &set.Scene, &set.Title, &p.ID, &p.Width, &p.Height, &set.Count); e != nil {
+			return nil, e
+		}
+		if len(sets) == 0 || sets[len(sets)-1].ID != set.ID {
+			set.Cover = k.url(r, "thumb", p.ID)
+			sets = append(sets, set)
+		}
+		if id != 0 {
+			p.Thumbnail = k.url(r, "thumb", p.ID)
+			p.Original = k.url(r, "original", p.ID)
+			last := &sets[len(sets)-1]
+			last.Pictures = append(last.Pictures, p)
+		}
+	}
+	return sets, rows.Err()
+}
+func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
+	key := signingKey(rand.Text())
+	router.Get("/api/photos", func(w http.ResponseWriter, r *http.Request) {
+		u, e := s.current(r)
+		if e != nil {
+			w.WriteHeader(401)
+			return
+		}
+		list, e := s.sets(r, key, u.ID, 0)
+		if e != nil {
+			w.WriteHeader(503)
+			return
+		}
+		respond(w, 200, list)
+	})
+	router.Get("/api/scenes/{id}", func(w http.ResponseWriter, r *http.Request) {
+		u, e := s.current(r)
+		if e != nil {
+			w.WriteHeader(401)
+			return
+		}
+		id, e := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+		if e != nil || id <= 0 {
+			w.WriteHeader(404)
+			return
+		}
+		var raw, cast []byte
+		var poster, fanart bool
+		e = s.db.QueryRowContext(r.Context(), `SELECT jsonb_strip_nulls(jsonb_build_object(
+ 'id',s.id,'title',title,'duration_seconds',coalesce(duration_seconds,0),'width',coalesce(width,0),'height',coalesce(height,0),
+ 'video_codec',video_codec,'audio_codec',audio_codec,'release_date',release_date,'bitrate',bitrate,'fps',fps,'description',description,
+ 'studio',(SELECT jsonb_build_object('id',id,'name',name) FROM studios WHERE id=s.studio_id),
+ 'has_pictures',has_pictures,'picture_count',picture_count,'can_tag',false,
+ 'favorite',coalesce(favorite,false),'progress_seconds',coalesce(progress_seconds,0),'rating',rating,
+ 'tags',coalesce((SELECT jsonb_agg(jsonb_build_object('id',t.id,'name',name,'source',source) ORDER BY name) FROM tags t JOIN scene_tags st ON t.id=st.tag_id WHERE st.scene_id=s.id AND (owner_id IS NULL OR owner_id=$1)),'[]'))),
+ coalesce((SELECT jsonb_agg(jsonb_build_object('id',p.id,'name',name,'photo',image IS NOT NULL)) FROM performers p JOIN scene_performers sp ON p.id=sp.performer_id WHERE sp.scene_id=s.id),'[]'),poster IS NOT NULL,fanart IS NOT NULL
+ FROM scenes s LEFT JOIN user_scene_interactions i ON i.scene_id=s.id AND i.user_id=$1 WHERE s.id=$2 AND visible_scene($1,s.id)`, u.ID, id).Scan(&raw, &cast, &poster, &fanart)
+		if e != nil {
+			w.WriteHeader(404)
+			return
+		}
+		var data map[string]any
+		var people []struct {
+			ID    int64  `json:"id"`
+			Name  string `json:"name"`
+			Photo bool   `json:"photo,omitempty"`
+			Image string `json:"image,omitempty"`
+		}
+		if json.Unmarshal(raw, &data) != nil || json.Unmarshal(cast, &people) != nil {
+			w.WriteHeader(500)
+			return
+		}
+		for i, p := range people {
+			if p.Photo {
+				people[i].Image = key.url(r, "performer", p.ID)
+				people[i].Photo = false
+			}
+		}
+		data["performers"] = people
+		if poster {
+			data["poster"] = key.url(r, "poster", id)
+		}
+		if fanart {
+			data["fanart"] = key.url(r, "fanart", id)
+		}
+		sets, e := s.sets(r, key, u.ID, id)
+		if e != nil {
+			w.WriteHeader(503)
+			return
+		}
+		data["sets"] = sets
+		respond(w, 200, data)
+	})
+	router.Get("/api/media/{kind}/{id}", func(w http.ResponseWriter, r *http.Request) {
+		u, e := s.current(r)
+		if e != nil {
+			w.WriteHeader(401)
+			return
+		}
+		q := r.URL.Query()
+		expires := q.Get("expires")
+		until, _ := strconv.ParseInt(expires, 10, 64)
+		if until <= time.Now().Unix() || !hmac.Equal([]byte(q.Get("sig")), []byte(key.mac(r, r.URL.Path, expires))) {
+			w.WriteHeader(403)
+			return
+		}
+		root := string(worker.Cache)
+		kind := chi.URLParam(r, "kind")
+		var query string
+		switch kind {
+		case "original", "thumb":
+			col := "thumbnail_webp_path"
+			if kind == "original" {
+				root = worker.Root
+				col = "path"
+			}
+			query = "SELECT p." + col + " FROM pictures p JOIN picture_sets ps ON ps.id=p.set_id WHERE p.id=$2 AND visible_scene($1,ps.scene_id)"
+		case "poster", "fanart":
+			query = "SELECT " + kind + " FROM scenes WHERE id=$2 AND visible_scene($1,id)"
+		case "performer":
+			query = "SELECT image FROM performers p JOIN scene_performers sp ON sp.performer_id=p.id WHERE p.id=$2 AND visible_scene($1,sp.scene_id) LIMIT 1"
+		default:
+			w.WriteHeader(404)
+			return
+		}
+		var file string
+		if s.db.QueryRowContext(r.Context(), query, u.ID, chi.URLParam(r, "id")).Scan(&file) != nil {
+			w.WriteHeader(404)
+			return
+		}
+		f, e := os.OpenInRoot(root, strings.TrimPrefix(file, "/media/"))
+		if e != nil {
+			w.WriteHeader(404)
+			return
+		}
+		defer f.Close()
+		if st, e := f.Stat(); e != nil || !st.Mode().IsRegular() {
+			w.WriteHeader(404)
+			return
+		}
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		http.ServeContent(w, r, file, time.Time{}, f)
+	})
+}
