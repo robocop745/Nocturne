@@ -2,6 +2,7 @@ package api
 
 import (
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"github.com/go-chi/chi/v5"
 	"net/http"
@@ -22,7 +23,17 @@ func (s *server) current(r *http.Request) (user, error) {
 	if e != nil {
 		return u, e
 	}
-	e = s.db.QueryRowContext(r.Context(), "SELECT id,username,role FROM sessions JOIN users ON user_id=id WHERE digest=$1 AND expires_at>now()", digest(c.Value)).Scan(&u.ID, &u.Name, &u.Role)
+	e = s.db.QueryRowContext(r.Context(), `WITH touched AS (
+ UPDATE sessions SET last_seen=now() WHERE digest=$1 AND last_seen<now()-interval '30 seconds')
+ SELECT id,username,role,totp_secret IS NOT NULL FROM sessions JOIN users ON user_id=id WHERE enabled AND digest=$1 AND expires_at>now()`, digest(c.Value)).Scan(&u.ID, &u.Name, &u.Role, &u.MFA)
+	u.Enroll = s.required(u)
+	if u.Enroll {
+		switch r.URL.Path {
+		case "/api/auth/me", "/api/auth/setup", "/api/auth/activate":
+		default:
+			return user{}, sql.ErrNoRows
+		}
+	}
 	return u, e
 }
 func (s *server) registerImport(router chi.Router, vault *crypto.Vault) {
@@ -189,6 +200,23 @@ func (s *server) importRoutes(router chi.Router, worker *whisparr.Worker) {
 		a.Delete("/", handle)
 		a.Post("/test", handle)
 		a.Post("/sync", handle)
+		a.Post("/rotate", func(w http.ResponseWriter, r *http.Request) {
+			var in struct{ ID int64 }
+			if !decode(w, r, &in) {
+				return
+			}
+			token := rand.Text()
+			res, e := s.db.ExecContext(r.Context(), "UPDATE whisparr_instances SET webhook_digest=$1 WHERE id=$2", digest(token), in.ID)
+			if e != nil {
+				w.WriteHeader(503)
+				return
+			}
+			if n, _ := res.RowsAffected(); n != 1 {
+				w.WriteHeader(404)
+				return
+			}
+			respond(w, 200, obj{"webhook_token": token})
+		})
 	})
 	router.Post("/api/webhooks/whisparr", func(w http.ResponseWriter, r *http.Request) {
 		var id int64

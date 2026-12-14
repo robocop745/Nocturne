@@ -141,6 +141,7 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 			defer f.Close()
 			http.NewResponseController(w).SetWriteDeadline(time.Time{})
 			w.Header().Set("Content-Type", "video/mp4")
+			defer s.streams.Direct()()
 			http.ServeContent(w, r, name, time.Time{}, f)
 		case "preview.vtt", "sheet.webp":
 			ext := ".vtt"

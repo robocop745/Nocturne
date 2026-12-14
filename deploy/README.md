@@ -12,9 +12,15 @@ curl -fsS --retry 10 --retry-connrefused --retry-delay 2 http://localhost:3000/a
 node --env-file=.env smoke.mjs
 ```
 
-Der Generator erzeugt drei unabhängige Zufallswerte und überschreibt keine vorhandene .env. Alternativ .env.example kopieren, alle leeren Felder mit unterschiedlichen 32-Byte-Hexwerten belegen und chmod 600 .env setzen. Nur für lokale Entwicklung ist HTTP freigegeben. Die Adresse im Browser muss exakt PUBLIC_ORIGIN entsprechen. Nur das Frontend wird veröffentlicht.
+Der Generator erzeugt vier unabhängige Zufallswerte und überschreibt keine vorhandene .env. Alternativ .env.example kopieren, alle leeren Felder mit unterschiedlichen 32-Byte-Hexwerten belegen und chmod 600 .env setzen. Nur für lokale Entwicklung ist HTTP freigegeben. Die Adresse im Browser muss exakt PUBLIC_ORIGIN entsprechen. Nur das Frontend wird veröffentlicht.
 
-Der erste Start erstellt ADMIN_USER (Standard admin) mit ADMIN_PASSWORD. Den Zugang sicher im Passwortmanager hinterlegen, nach dem Smoke-Test ADMIN_PASSWORD aus .env entfernen und mit `docker compose up -d --no-deps backend` den Container neu erstellen. Änderungen der Variablen setzen kein Passwort zurück. Der Smoke-Test benötigt das aktuelle Passwort und verbraucht zwei Loginversuche. Der Proxy teilt momentan den Login-Limiter aller Nutzer (Burst 5, ein Versuch pro 10 Sekunden). Am TLS-Proxy zusätzlich pro Client begrenzen.
+Der erste Start erstellt ADMIN_USER (Standard admin) mit ADMIN_PASSWORD. Den Zugang sicher im Passwortmanager hinterlegen, nach dem Smoke-Test ADMIN_PASSWORD aus .env entfernen und mit `docker compose up -d --no-deps backend` den Container neu erstellen. Änderungen der Variablen setzen kein Passwort zurück. Der Smoke-Test benötigt das aktuelle Passwort und verbraucht zwei Loginversuche. Der Login-Limiter erlaubt pro ermittelter Client-IP fünf Versuche und gibt alle zehn Sekunden einen weiteren frei. Am TLS-Proxy zusätzlich pro Client begrenzen.
+
+### Vertrauen in Proxys und 2FA
+
+Compose reserviert 172.30.96.0/28 für die Verbindung zwischen Frontend und Backend. Bei Überschneidungen Subnetz, Frontend-IP und TRUSTED_PROXIES gemeinsam ändern. Ohne Compose vertraut Go standardmäßig nur 127.0.0.1/32 und ::1/128. Ein leerer Wert deaktiviert das Vertrauen. In Compose steht zusätzlich 172.30.96.3/32 für das Frontend. Bei einem vorgeschalteten Proxy dessen genaue Quell-IP ergänzen. Ungeprüfte Client-Netze gehören nicht in diese Liste. Wenn NAT alle Anfragen auf eine Gateway-Adresse umschreibt, den TLS-Proxy direkt im Netzwerk mit fester IP betreiben. Der äußerste Proxy soll fremde Header überschreiben, etwa bei Nginx mit `proxy_set_header X-Forwarded-For $remote_addr` und `proxy_set_header X-Real-IP $remote_addr` in der jeweiligen Direktive. ADDRESS_HEADER in Node nicht setzen. Bei Docker-Hosts mit ausgehendem HTTP-Proxy interne Dienstnamen in NO_PROXY aufnehmen.
+
+TOTP benötigt den dauerhaft gesicherten ENCRYPTION_KEY und korrekte Systemzeit. Unter Profil mit Passwort bestätigen, QR-Code scannen, aktuellen Code eingeben und zehn Einmalcodes sichern. Nach Aktivierung den nächsten Code abwarten. Bei Geräteverlust beim Login einen Wiederherstellungscode im selben Feld eingeben. REQUIRE_2FA_FOR_ADMINS=true oder REQUIRE_2FA_ALL=true erzwingt die Einrichtung. Passwort-Reset hebt 2FA nicht auf. Unter Profil lassen sich einzelne andere Geräte oder sämtliche anderen Sitzungen abmelden. Die Administration bietet Konten, Whisparr und Wartungsaktionen unter /admin.
 
 ## Lokale Entwicklung
 
@@ -47,6 +53,8 @@ Die lokalen Ports 5432 und 7700 sind nur an Loopback gebunden. GET /api/health e
 
 ## Unraid
 
+[Einzelcontainer mit DockerMan-Vorlagen, GPU, TLS und Wiederherstellung](unraid/README.md)
+
 - Images mit Compose bauen oder einzeln mit den jeweiligen Build-Kontexten backend, frontend und deploy (Meili.Dockerfile). Container im selben benutzerdefinierten Bridge-Netz wie in docker-compose.yml benennen. PostgreSQL und Meilisearch ohne veröffentlichte Ports betreiben. Das Postgres-Image initialisiert sein Volume selbst und wechselt für den Server zum postgres-Nutzer. Der Meilisearch-Datenordner gehört 1000:1000.
 - APPDATA z. B. /mnt/user/appdata/nocturne und MEDIA_PATH z. B. /mnt/user/media. config und Medien schreibgeschützt einbinden. cache vorab für die gewählte UID/GID beschreibbar machen. PG-Daten lokal auf einem für PostgreSQL geeigneten Dateisystem halten. Vor Updates Datenbank und Konfiguration sichern.
 - Bei Unraid z. B. PUID=99 und PGID=100 mit --user=99:100 für beide App-Container setzen. Falls ein Template das Backend als root startet, wechselt der Entrypoint per gosu zu den explizit gesetzten IDs. Dafür SETUID und SETGID zulassen. Der Standardpfad über --user benötigt keine Capabilities.
@@ -58,7 +66,7 @@ Die lokalen Ports 5432 und 7700 sind nur an Loopback gebunden. GET /api/health e
 
 Neue Installationen erhalten ENCRYPTION_KEY über init-env.mjs. Für bestehende Installationen einmalig einen eigenen 32-Byte-Schlüssel mit `openssl rand -hex 32` erzeugen und sicher als ENCRYPTION_KEY in deploy/.env hinterlegen. Vorhandene Schlüssel nicht ersetzen. Getrennt von der Datenbank sichern. Ohne den ursprünglichen Schlüssel lassen sich gespeicherte API-Keys nicht entschlüsseln.
 
-Das Backend braucht Leserechte für /media und Schreibrechte für /appdata/cache/images unter der gewählten PUID/PGID. Nach einem Update beide App-Container neu bauen. Instanz über die Admin-API anlegen, den nur einmal ausgegebenen Webhook-Token sicher speichern und den ersten Sync auslösen. In Whisparr einen JSON-Webhook für Import, Upgrade, Rename und Movie File Delete an die öffentliche Nocturne-Adresse mit Pfad /api/webhooks/whisparr und Header X-Webhook-Token einrichten. Die genauen JSON-Formate stehen in Abschnitt 8 der SPEC.md.
+Das Backend braucht Leserechte für /media und Schreibrechte für /appdata/cache/images unter der gewählten PUID/PGID. Nach einem Update beide App-Container neu bauen. Instanz unter Administration → Whisparr anlegen, den nur einmal ausgegebenen Webhook-Token sicher speichern und den ersten Sync auslösen. In Whisparr einen JSON-Webhook für Import, Upgrade, Rename und Movie File Delete an die öffentliche Nocturne-Adresse mit Pfad /api/webhooks/whisparr und Header X-Webhook-Token einrichten. Die genauen JSON-Formate stehen in Abschnitt 8 der SPEC.md.
 
 ## Suche und Integrationstest
 
@@ -67,7 +75,7 @@ Compose übergibt MEILI_API_KEY ausschließlich an das Backend. Standardmäßig 
 Für den vollständigen Integrationstest ab backend die Variablen TEST_DATABASE_URL, TEST_MEILI_URL und TEST_MEILI_KEY für wegwerfbare, isolierte Testdienste setzen und ./test-import.sh starten. Der Test migriert die Testdatenbank und ersetzt die Suchindizes. Keine produktiven Verbindungen verwenden. Ohne externe Testdienste überspringt go test die entsprechenden Integrationsfälle.
 
 
-Für den zusätzlichen Browserlauf zuerst in frontend mit npm ci und npm run build den Produktionsbuild erstellen. Dann in backend mit denselben isolierten Testdiensten und installiertem Chromium ausführen.
+Für die zusätzlichen Browserläufe mit Player, TOTP und Administration zuerst in frontend mit npm ci und npm run build den Produktionsbuild erstellen. Dann in backend mit denselben isolierten Testdiensten und installiertem Chromium ausführen.
 
 ```sh
 TEST_LIVE_PLAYER=1 CHROMIUM_PATH=/usr/bin/chromium ./test-import.sh

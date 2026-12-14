@@ -650,3 +650,54 @@ aside .signout {
     animation-duration: 0s !important;
   }
 }
+.manage {
+  max-width: 960px;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.manage .panel,
+.manage form,
+.manage label {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.manage .panel {
+  margin-block: 18px;
+}
+.manage label {
+  gap: 6px;
+  color: #ceceda;
+  font-size: 14px;
+}
+.manage label:has(input[type='checkbox']) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.manage input[type='checkbox'] {
+  width: 19px;
+  height: 19px;
+  accent-color: var(--violet);
+}
+.manage .actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.manage button {
+  justify-self: start;
+  min-height: 42px;
+}
+.manage .pair {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr));
+}
+.manage button[aria-pressed='true'] {
+  background: var(--wash);
+  color: var(--violet);
+  border-color: var(--violet);
+}

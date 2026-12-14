@@ -6,7 +6,7 @@
     "dev": "vite dev",
     "build": "vite build",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "start": "node build",
+    "start": "node server.mjs",
     "test": "playwright test",
     "format": "prettier --plugin prettier-plugin-svelte --single-quote --write src tests playwright.config.js"
   },

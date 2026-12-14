@@ -3,6 +3,8 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
+  import Profile from '$lib/Profile.svelte';
+  import Shield from '@lucide/svelte/icons/shield';
   import House from '@lucide/svelte/icons/house';
   import Library from '@lucide/svelte/icons/library';
   import Users from '@lucide/svelte/icons/users';
@@ -26,6 +28,7 @@
     message = $state(''),
     username = $state(''),
     password = $state('');
+  let code = $state('');
   let starting = $state(true);
   let slim = $state(false),
     menu = $state<HTMLDialogElement>(),
@@ -37,6 +40,7 @@
     { name: 'Studios', href: '/studios', icon: Clapperboard },
     { name: 'Foto-Sets', href: '/photos', icon: Images },
     { name: 'Favoriten', href: '/library?favorite=1', icon: Heart },
+    { name: 'Profil', href: '/profile', icon: Shield },
     { name: 'Admin', href: '/admin', icon: Settings },
   ];
   let visible = $derived(
@@ -59,13 +63,14 @@
       } else
         user =
           action === 'login'
-            ? await post<User>('auth/login', { username, password })
+            ? await post<User>('auth/login', { username, password, code })
             : await api<User>('auth/me');
     } catch (e) {
       if (action !== 'me' || !(e instanceof ApiError && e.status === 401))
         message = (e as Error).message;
     } finally {
       password = '';
+      code = '';
       reveal = false;
       busy = false;
       starting = false;
@@ -152,11 +157,22 @@
       >
         {#if reveal}<EyeOff />{:else}<Eye />{/if}
       </button>
+      <label>
+        2FA- oder Wiederherstellungscode<input
+          placeholder="Falls eingerichtet"
+          autocomplete="one-time-code"
+          bind:value={code}
+        />
+      </label>
       {#if message}<p role="alert">{message}</p>{/if}
       <Button type="submit" class="primary w-full mt-2" disabled={busy}>
         Anmelden <ArrowRight size={18} />
       </Button>
     </form>
+  </main>
+{:else if user.enroll}
+  <main class="max-w-2xl mx-auto p-6">
+    <Profile required={true} />{@render logout()}
   </main>
 {:else}
   <div class="shell" class:slim>

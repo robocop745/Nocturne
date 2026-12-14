@@ -15,7 +15,7 @@ Unraid kann jedes Image einzeln im selben benutzerdefinierten Netzwerk starten. 
 
 ## 2. Relationales Modell
 
-Die ausführbare Definition liegt in backend/migrations/001_init.up.sql, backend/migrations/002_whisparr.up.sql und backend/migrations/003_search.up.sql. Lokale IDs sind bigint, Zeiten timestamptz, Laufzeiten Sekunden. Externe IDs ersetzen keine lokalen Schlüssel.
+Die ausführbare Definition liegt in backend/migrations/001_init.up.sql, backend/migrations/002_whisparr.up.sql, backend/migrations/003_search.up.sql und backend/migrations/004_security.up.sql. Lokale IDs sind bigint, Zeiten timestamptz, Laufzeiten Sekunden. Externe IDs ersetzen keine lokalen Schlüssel.
 
 - users enthält eindeutige Namen ohne Beachtung der Großschreibung, Argon2id-PHC-Hash, Rolle admin oder user und optional verschlüsseltes TOTP-Secret. sessions speichert SHA-256-Digests zufälliger Sitzungstoken und absolutes Ablaufdatum. Löschen eines Kontos entfernt Sitzungen und persönliche Daten.
 - whisparr_instances trennt Basis-URL und API-Schlüssel. Für Schlüssel und TOTP je einen AES-256-GCM-Umschlag aus Version, frischem 96-Bit-Nonce, Chiffrat und Authentifizierungstag speichern. Tabellenname und Datensatz-ID als AAD binden. Hauptschlüssel außerhalb der DB verwalten und bei Rotation neu verschlüsseln.
@@ -53,7 +53,7 @@ Nach erfolgreichem Import und beim Detailabruf prüft ein Hintergrundworker den 
 
 ## 5. Sicherheit
 
-Erststart unter PostgreSQL-Advisory-Lock mit explizitem Adminpasswort. Danach Bootstrap-Zugang aus der Umgebung entfernen. Argon2id mit 64 MiB, drei Durchläufen, zwei Lanes und individuellem Salt. Loginversuche pro Peer und parallele Hashes begrenzen. TOTP-Konten bis zur zweiten Faktorprüfung geschlossen halten. Opake Sitzung für 24 Stunden, HttpOnly, SameSite=Strict, Secure außer bei explizitem lokalem HTTP. Schreibzugriffe erfordern exakten Origin. Keine Tokens in Logs. TLS-Proxy begrenzt zusätzlich pro Client.
+Erststart unter PostgreSQL-Advisory-Lock mit explizitem Adminpasswort. Danach Bootstrap-Zugang aus der Umgebung entfernen. Argon2id mit 64 MiB, drei Durchläufen, zwei Lanes und individuellem Salt. Loginversuche pro ermittelter Client-IP und parallele Hashes begrenzen. TOTP-Konten bis zur zweiten Faktorprüfung geschlossen halten. Opake Sitzung für 24 Stunden, HttpOnly, SameSite=Strict, Secure außer bei explizitem lokalem HTTP. Schreibzugriffe erfordern exakten Origin. Keine Tokens in Logs. TLS-Proxy begrenzt zusätzlich pro Client.
 
 Jeder Medienabruf prüft die aktive Sitzung, eine HMAC-SHA256-Signatur über GET, Pfad, Ablaufzeit und Sitzung sowie die aktuelle Sichtbarkeit in PostgreSQL. Die Signaturen gelten für Fotos und VTT eine Stunde, für Video, einzeln signierte HLS-Ressourcen und Sprites zwölf Stunden, höchstens bis zum Backend-Neustart oder Sitzungsende. Der Server öffnet Originalbilder und Videos ausschließlich über Datenbankpfade mit os.OpenInRoot unter /media. Die Lightbox verwendet dieselbe signierte Original-URL für Anzeige und Download. PWA darf nur statische UI-Ressourcen offline speichern. Container mit minimalen Rechten, schreibgeschütztem Root-Dateisystem und separaten beschreibbaren Volumes betreiben.
 
@@ -62,17 +62,17 @@ Jeder Medienabruf prüft die aktive Sitzung, eine HMAC-SHA256-Signatur über GET
 - [x] Phase 1 – Schema, Bootstrap, Sitzungen, Health, responsive Shell und Deploymentbasis
 - [x] Phase 2 – Whisparr-v3-Import, Schlüsselverwaltung, inkrementeller Abgleich
 - [x] Phase 3 – Meilisearch, Facetten, Tag-RBAC, Dashboard, Verzeichnisse und persönliche Interaktionen
-- [ ] Kontoverwaltung und TOTP
+- [x] Kontoverwaltung und TOTP
 - [x] Phase 4 – Player, Direct Play, HLS, NVENC und Trickplay
 - [x] Phase 5 – Desktop- und Mobile-Frontend, Player, Fotogalerie und PWA gegen den unten definierten Vertrag
 - [x] Integration – Video-API mit dem Go-Backend verifizieren
-- [ ] Phase 6 – Lasttests, Sicherheitsprüfung, Wiederherstellung und Unraid-Release
+- [x] Phase 6 – Security-Hardening, TOTP, Proxy-Limits, Admin-UI und Unraid-Vorlagen
 
 ## 7. Phase 5 – Webclient und Schnittstellen
 
 ### Stand und Grenzen
 
-Der geprüfte Go-Stand bietet GET /api/health, POST /api/auth/login, POST /api/auth/logout und GET /api/auth/me. Phase 2 stellt zusätzlich den Import, GET /api/photos, GET /api/scenes/{id} und signierte Bildabrufe bereit. Phase 3 ergänzt Suche, Home-Reihen, Verzeichnisse, persönliche Schreibzugriffe und GET /api/tags. Phase 4 verbindet Player und Galerie mit den signierten Medienrouten. Es gibt keine Testdaten im Produktivbetrieb. Das Admin-Menü ist auf den Systemstatus beschränkt. Der Server bleibt für Sitzung, Objektberechtigungen, Facetten, persönliche Daten und Signaturen verantwortlich.
+Der geprüfte Go-Stand bietet GET /api/health, POST /api/auth/login, POST /api/auth/logout und GET /api/auth/me. Phase 2 stellt zusätzlich den Import, GET /api/photos, GET /api/scenes/{id} und signierte Bildabrufe bereit. Phase 3 ergänzt Suche, Home-Reihen, Verzeichnisse, persönliche Schreibzugriffe und GET /api/tags. Phase 4 verbindet Player und Galerie mit den signierten Medienrouten. Es gibt keine Testdaten im Produktivbetrieb. Phase 6 ergänzt Profil und Administration gemäß Abschnitt 9. Der Server bleibt für Sitzung, Objektberechtigungen, Facetten, persönliche Daten und Signaturen verantwortlich.
 
 ### Navigation und Zustand
 
@@ -126,7 +126,7 @@ Alternativ CHROMIUM_PATH auf ein vorhandenes Chromium setzen und den Browser-Dow
 
 ### Instanzverwaltung
 
-Alle Admin-Routen erfordern eine gültige Admin-Sitzung, bei Änderungen zusätzlich den exakten PUBLIC_ORIGIN als Origin-Header. Der Proxy akzeptiert die folgenden Routen. Es gibt noch kein Konfigurationsformular.
+Alle Admin-Routen erfordern eine gültige Admin-Sitzung, bei Änderungen zusätzlich den exakten PUBLIC_ORIGIN als Origin-Header. Der Proxy akzeptiert die folgenden Routen. Administration → Whisparr stellt die zugehörigen Formulare bereit.
 
 | Anfrage | Antwort und Wirkung |
 |---|---|
@@ -135,6 +135,7 @@ Alle Admin-Routen erfordern eine gültige Admin-Sitzung, bei Änderungen zusätz
 | PUT /api/admin/whisparr | JSON wie POST mit id. Bei gleicher URL darf api_key entfallen. Live-Test vor Speicherung, 200 mit Instanz |
 | DELETE /api/admin/whisparr?id=1 | 204. Löscht Instanz und zugehörige Szenen einschließlich Verknüpfungen und Verlauf aus PostgreSQL. Die Medien bleiben erhalten |
 | POST /api/admin/whisparr/test | JSON mit id oder neuen Zugangsdaten, 204 bei Erfolg, sonst 502 bei fehlgeschlagenem Verbindungstest |
+| POST /api/admin/whisparr/rotate | JSON mit id. 200 mit einmaligem webhook_token, der bisherige Token erlischt sofort |
 | POST /api/admin/whisparr/sync | JSON mit id, 202 für asynchronen Vollimport, 409 während eines laufenden Jobs |
 | GET /api/admin/whisparr/status | 200 mit running, queued, processed, failed und optional error für den letzten Durchlauf einschließlich nachfolgender Events |
 | POST /api/webhooks/whisparr | JSON mit eventType, movie.id und ggf. movieFile.id sowie deleteReason. Authentifizierung über X-Webhook-Token statt Sitzung. Test liefert 204, akzeptierte Jobs 202 |
@@ -155,3 +156,38 @@ Der längste passende Verzeichnisprefix gewinnt. Ohne Mapping müssen die gelief
 - Linux mit /proc/self/fd, ffprobe und FFmpeg mit libwebp ist erforderlich. os.Root begrenzt Lesezugriffe auf den Medienbaum. Neben dem Video werden direkt enthaltene JPEG-, PNG-, WebP- und AVIF-Dateien der vier unterstützten Ordner natürlich sortiert. Ein Fehler beim Scan verhindert die teilweise Übernahme der betreffenden Szene. Fehlende Remote-Cover blockieren den Import nicht.
 - Pro Szene werden Metadaten, Relationen und Bilder atomar abgeglichen. Der Cache enthält nach SHA-256 benannte WebP-Dateien mit maximal 400 Pixel Breite für das Grid. Nicht mehr referenzierte Cache-Dateien werden noch nicht automatisch entfernt. Die API liefert keine lokalen Dateipfade. Signierte Bild-URLs sind eine Stunde gültig, an die Sitzung gebunden und nach Prozessneustart ungültig. Jeder Abruf prüft erneut die Tag-Regeln. Das Detail liefert can_tag=true für zugriffsberechtigte Nutzer. POST scenes/{id}/tags ist pro Konto und Name unabhängig von Großschreibung idempotent. Der Handler wartet nach dem SQL-Commit auf die Indexaktualisierung und antwortet mit 201. Bei einem Indexfehler ist eine Wiederholung sicher.
 - Integrationstest ab backend mit TEST_DATABASE_URL für eine separate, wegwerfbare PostgreSQL-17-Datenbank und ./test-import.sh. Der Test erzeugt Medien selbst und verwendet einen lokalen HTTP-Testserver mit Eros-Antworten.
+
+## 9. Phase 6 – Konten, Sicherheit und Betrieb
+
+### Vertrauensgrenze und HTTP
+
+Der produktive Einstiegspunkt ist `node server.mjs`. Auch statische Dateien tragen X-Robots-Tag (noindex, nofollow, noarchive), X-Frame-Options DENY, nosniff und no-referrer. Die robots.txt sperrt den gesamten Pfad. SvelteKit setzt pro HTML-Antwort eine CSP mit Skript-Nonce. Medien und Worker dürfen lokale Blob-URLs verwenden, Bilder zusätzlich Data-URLs für den lokal erzeugten QR-Code. Inline-Stile bleiben für Svelte und den Player erlaubt. TLS und optional HSTS gehören an den äußeren Proxy.
+
+SvelteKit hängt die Socket-Adresse rechts an X-Forwarded-For an. Gibt es keine Kette, übernimmt es X-Real-IP vor der Socket-Adresse. Go beginnt beim unmittelbaren Peer und folgt den Adressen nur von rechts nach links, solange die jeweils aktuelle Adresse in TRUSTED_PROXIES liegt. Die erste nicht vertrauenswürdige Adresse ist maßgeblich. Eine ungültige Adresse stoppt die Auswertung. IPv4-Mapped-Adressen werden normalisiert. Der Limiter und das Audit-Log verwenden dieselbe Funktion. Das Log enthält bei Schreibzugriffen Methode, Pfad und IP, bei Kontoänderungen zusätzlich Akteur und Ziel-ID. Querystrings und Request-Bodies bleiben außen vor. Die Grenzwerte pro Prozess sind fünf Loginversuche pro IP als Burst, ein weiterer Versuch je zehn Sekunden und drei parallele Passwortberechnungen.
+
+Originalpfade müssen kanonisch unter /media liegen. Für Bildderivate akzeptiert die API nur 64 kleine Hexziffern mit WebP-Endung. HLS, Trickplay und Fotos öffnen Ressourcen relativ zu ihrem jeweiligen Root. Medien bleiben read-only. Alle vier Compose-Dienste nutzen schreibgeschützte Root-Dateisysteme, no-new-privileges und cap_drop ALL. PostgreSQL erhält die für den offiziellen Entrypoint erforderlichen Rechte zurück. Die App-Dienste laufen direkt unter numerischer UID/GID. Die Healthchecks sind in den Images bzw. für PostgreSQL in Compose definiert.
+
+### Zweiter Faktor und Sitzungen
+
+Die Migration 004 ergänzt users.enabled, den zuletzt akzeptierten TOTP-Zähler, Sitzungs-ID, User-Agent, letzte Aktivität und eine sitzungsgebundene Einrichtung mit zehn Minuten Gültigkeit. Ein zufälliger 160-Bit-Schlüssel wird mit AES-256-GCM und eigener AAD für die User-ID geschützt. Der RFC-6238-Code verwendet SHA-1, sechs Ziffern und 30 Sekunden mit einem Schritt Toleranz je Richtung. Der Server akzeptiert nur höhere Zähler. Die zehn zufälligen Recovery-Codes haben mindestens 128 Bit Entropie. In recovery_codes liegt jeweils nur ein SHA-256-Digest. Der Verbrauch und die Sitzungserstellung erfolgen in derselben SQL-Transaktion.
+
+Beide Richtlinien sind standardmäßig aus. REQUIRE_2FA_ALL gilt für jedes Konto, REQUIRE_2FA_FOR_ADMINS für die Rolle admin. Bei aktiver Pflicht ohne ENCRYPTION_KEY schlägt der Start fehl. Ohne eingerichteten Pflichtfaktor erlaubt die Sitzung nur Identitätsabfrage, Einrichtung, Aktivierung und Logout. Ein eingerichteter Faktor ist auch ohne Pflicht beim Login nötig.
+
+| API relativ zu /api | Vertrag |
+| --- | --- |
+| POST auth/login, GET auth/me | Login mit username, password und ggf. code. 200 mit id, username, role, mfa und enroll. 401 bei ungültigen Anmeldedaten, 429 beim Limit |
+| POST auth/setup | Aktuelles password erneut bestätigen. 200 mit secret und lokal erzeugter PNG-Data-URL qr |
+| POST auth/activate | code verifizieren, andere Sitzungen löschen und codes einmalig zurückgeben |
+| GET auth/sessions | Eigene gültige Sitzungen mit id, agent, last_seen und current. Aktivität wird höchstens alle 30 Sekunden geschrieben |
+| POST auth/revoke | id oder others=true. 204 nach Widerruf, keine fremden Sitzungen zugänglich |
+| GET admin/users | users und StashDB-Inhaltstags für die Regelverwaltung. Keine privaten Labels, Secrets oder Passwort-Hashes |
+| POST admin/users | Anlage ohne id oder Änderung mit id. username bei Anlage, role, enabled, whitelist, allowed und blocked als Tag-ID-Listen, password bei Anlage oder Reset. 204 nach atomarer Speicherung |
+| GET admin/system | NVENC-Probeergebnis, 2FA-Policies, Wartungsstatus und Streams ohne Medienpfade oder Zugangsdaten |
+| POST admin/previews | 202 für Prüfung der lokalen Foto-Thumbnails und Einreihung fehlender Trickplay-Dateien. Die Vorschau-Warteschlange arbeitet nach Ende der Prüfung weiter |
+| POST admin/cache | 204 nach Abbruch aller HLS-Sitzungen. Die Verzeichnisse werden nach Prozessende entfernt |
+
+Rollenwechsel, Sperre und Passwort-Reset löschen die Sitzungen des Zielkontos. Ein Admin kann sich nicht selbst sperren oder herabstufen. Ein Reset erhält TOTP. Eine eingeschaltete leere Whitelist sperrt alle Szenen. Bei widerrufenen Sitzungen scheitert jeder weitere Abruf, auch mit gültiger Signatur. Bereits übertragene Daten können nicht zurückgerufen werden. Der Monitor zählt Direct Play während des HTTP-Transfers und HLS bis zur Sitzungsbereinigung.
+
+### Abnahme und Rollout
+
+Anleitung und DockerMan-Templates liegen unter [deploy/unraid](deploy/unraid/README.md). TEST_LIVE_PLAYER=1 startet zusätzlich zum Player-Test einen mobilen Chromium-Ablauf gegen eine isolierte Go-API mit Pflicht-2FA, Verifizierung, Kontoanlage, Whisparr-Formular und Sitzungsansicht. Die Tests erzeugen temporäre Konten und Medien. Unraid auf echter Hardware, große Bibliotheken, iOS und NVIDIA erfordern separate Abnahme.

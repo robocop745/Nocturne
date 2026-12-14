@@ -10,7 +10,8 @@ WORKDIR /app
 ENV NODE_ENV=production PORT=3000 BODY_SIZE_LIMIT=1048576
 COPY --from=build /app/build ./build
 COPY --from=build /app/node_modules ./node_modules
-COPY --chmod=644 package.json .
+COPY --chmod=644 package.json server.mjs ./
 USER node
 EXPOSE 3000
-CMD ["node","build"]
+HEALTHCHECK --interval=10s --timeout=4s --start-period=10s CMD wget -Y off -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1
+CMD ["node","server.mjs"]

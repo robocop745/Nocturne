@@ -1,0 +1,219 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"github.com/go-chi/chi/v5"
+	"log"
+	"net/http"
+	"nocturne/internal/auth"
+	"nocturne/internal/imaging"
+	"nocturne/internal/streaming"
+	"os"
+	"strings"
+)
+
+func (s *server) adminRoutes(r chi.Router) {
+	r.Group(func(a chi.Router) {
+		a.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				u, e := s.current(r)
+				if e != nil {
+					w.WriteHeader(401)
+					return
+				}
+				if u.Role != "admin" {
+					w.WriteHeader(403)
+					return
+				}
+				next.ServeHTTP(w, r)
+			})
+		})
+		a.Get("/api/admin/users", func(w http.ResponseWriter, r *http.Request) {
+			jsonRow(w, r, s.db, `SELECT json_build_object('users',(SELECT json_agg(a) FROM
+ (SELECT id,username,role,enabled,whitelist_enabled AS whitelist,totp_secret IS NOT NULL AS mfa,
+ ARRAY(SELECT tag_id FROM user_tag_rules WHERE user_id=u.id AND policy='allow') AS allowed,
+ ARRAY(SELECT tag_id FROM user_tag_rules WHERE user_id=u.id AND policy='deny') AS blocked
+ FROM users u ORDER BY lower(username)) a),
+ 'tags',coalesce((SELECT json_agg(t) FROM (SELECT id,name FROM tags WHERE source='stashdb' ORDER BY lower(name)) t),'[]'))`)
+		})
+		a.Post("/api/admin/users", s.saveUser)
+		a.Get("/api/admin/system", func(w http.ResponseWriter, r *http.Request) {
+			s.mu.Lock()
+			busy := s.maintenance
+			s.mu.Unlock()
+			respond(w, 200, obj{"nvenc": s.streams.GPU(), "streams": s.streams.Status(), "maintenance": busy, "require_all": s.requireAll, "require_admins": s.requireAdmins})
+		})
+		a.Post("/api/admin/cache", func(w http.ResponseWriter, r *http.Request) {
+			s.streams.Clear()
+			w.WriteHeader(204)
+		})
+		a.Post("/api/admin/previews", func(w http.ResponseWriter, r *http.Request) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.maintenance {
+				w.WriteHeader(409)
+				return
+			}
+			s.maintenance = true
+			go func() {
+				defer func() { s.mu.Lock(); s.maintenance = false; s.mu.Unlock() }()
+				if e := s.repair(s.ctx, "/media", imaging.Cache("/appdata/cache/images")); e != nil {
+					log.Print("preview maintenance failed")
+				}
+			}()
+			w.WriteHeader(202)
+		})
+	})
+}
+
+func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ID                       int64
+		Username, Role, Password string
+		Enabled, Whitelist       *bool
+		Allowed, Blocked         []int64
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	u, e := s.current(r)
+	if e != nil || u.Role != "admin" {
+		w.WriteHeader(403)
+		return
+	}
+	if in.ID < 0 || in.Enabled == nil || in.Whitelist == nil || in.Allowed == nil || in.Blocked == nil || in.Role != "admin" && in.Role != "user" || in.ID == 0 && (strings.TrimSpace(in.Username) != in.Username || in.Username == "" || len(in.Username) > 64) || len(in.Allowed) > 0 && !*in.Whitelist {
+		w.WriteHeader(400)
+		return
+	}
+	if in.ID == u.ID && (!*in.Enabled || in.Role != "admin") {
+		w.WriteHeader(409)
+		return
+	}
+	var hash string
+	if in.Password != "" || in.ID == 0 {
+		if len(in.Password) < 16 || len(in.Password) > 256 {
+			w.WriteHeader(400)
+			return
+		}
+		select {
+		case s.slots <- struct{}{}:
+			defer func() { <-s.slots }()
+		default:
+			w.WriteHeader(429)
+			return
+		}
+		hash = auth.Hash(in.Password)
+	}
+	ctx := r.Context()
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		w.WriteHeader(503)
+		return
+	}
+	defer tx.Rollback()
+	// Serialize changes to admin roles and revalidate the acting account under lock.
+	if _, e = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(4684263)"); e != nil {
+		w.WriteHeader(503)
+		return
+	}
+	var actor int64
+	c, _ := r.Cookie(cookieName)
+	if tx.QueryRowContext(ctx, "SELECT id FROM users JOIN sessions ON id=user_id WHERE id=$1 AND role='admin' AND enabled AND digest=$2 AND expires_at>now() FOR UPDATE OF users", u.ID, digest(c.Value)).Scan(&actor) != nil {
+		w.WriteHeader(403)
+		return
+	}
+	if in.ID == 0 {
+		e = tx.QueryRowContext(ctx, "INSERT INTO users(username,password_hash,role,enabled,whitelist_enabled) VALUES($1,$2,$3,$4,$5) RETURNING id", in.Username, hash, in.Role, *in.Enabled, *in.Whitelist).Scan(&in.ID)
+	} else {
+		var role string
+		e = tx.QueryRowContext(ctx, "SELECT role FROM users WHERE id=$1 FOR UPDATE", in.ID).Scan(&role)
+		if e == sql.ErrNoRows {
+			w.WriteHeader(404)
+			return
+		}
+		if e == nil {
+			_, e = tx.ExecContext(ctx, `UPDATE users SET enabled=$2,role=$3,whitelist_enabled=$4,password_hash=coalesce(nullif($5,''),password_hash) WHERE id=$1`, in.ID, *in.Enabled, in.Role, *in.Whitelist, hash)
+		}
+		if e == nil && (role != in.Role || !*in.Enabled || hash != "") {
+			_, e = tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id=$1", in.ID)
+		}
+		if e == nil {
+			_, e = tx.ExecContext(ctx, "DELETE FROM user_tag_rules WHERE user_id=$1", in.ID)
+		}
+	}
+	if e != nil {
+		w.WriteHeader(409)
+		return
+	}
+	for policy, ids := range map[string][]int64{"allow": in.Allowed, "deny": in.Blocked} {
+		for _, id := range ids {
+			res, err := tx.ExecContext(ctx, "INSERT INTO user_tag_rules SELECT $1,id,$3 FROM tags WHERE source='stashdb' AND id=$2", in.ID, id, policy)
+			if err != nil {
+				w.WriteHeader(400)
+				return
+			}
+			if n, _ := res.RowsAffected(); n != 1 {
+				w.WriteHeader(400)
+				return
+			}
+		}
+	}
+	if tx.Commit() != nil {
+		w.WriteHeader(503)
+		return
+	}
+	log.Printf("audit actor=%d updated_user=%d ip=%s", u.ID, in.ID, s.clientIP(r))
+	w.WriteHeader(204)
+}
+
+func (s *server) repair(ctx context.Context, root string, cache imaging.Cache) error {
+	rows, e := s.db.QueryContext(ctx, "SELECT id FROM scenes")
+	if e != nil {
+		return e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if e = rows.Scan(&id); e != nil {
+			return e
+		}
+		s.previews.Queue(id, false)
+	}
+	if e = rows.Err(); e != nil {
+		return e
+	}
+	photos, e := s.db.QueryContext(ctx, "SELECT id,path,coalesce(thumbnail_webp_path,'') FROM pictures")
+	if e != nil {
+		return e
+	}
+	defer photos.Close()
+	for photos.Next() {
+		var id int64
+		var path, thumb string
+		if e = photos.Scan(&id, &path, &thumb); e != nil {
+			return e
+		}
+		if imageKey.MatchString(thumb) {
+			if f, err := os.OpenInRoot(string(cache), thumb); err == nil {
+				f.Close()
+				continue
+			}
+		}
+		file, err := streaming.Open(root, path)
+		if err != nil {
+			log.Printf("cannot open picture %d", id)
+			continue
+		}
+		name, err := cache.Convert(ctx, file, 400)
+		file.Close()
+		if err != nil {
+			log.Printf("cannot convert picture %d", id)
+			continue
+		}
+		if _, err = s.db.ExecContext(ctx, "UPDATE pictures SET thumbnail_webp_path=$1 WHERE id=$2 AND path=$3 AND coalesce(thumbnail_webp_path,'')=$4", name, id, path, thumb); err != nil {
+			return err
+		}
+	}
+	return photos.Err()
+}

@@ -13,6 +13,7 @@ import (
 	"nocturne/internal/whisparr"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +34,9 @@ type photo struct {
 	Thumbnail string `json:"thumbnail"`
 	Original  string `json:"original"`
 }
+
+var imageKey = regexp.MustCompile(`^[a-f0-9]{64}\.webp$`)
+
 type signingKey []byte
 
 func (k signingKey) mac(r *http.Request, path, expiry string) string {
@@ -195,8 +199,12 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 			w.WriteHeader(404)
 			return
 		}
+		if kind != "original" && !imageKey.MatchString(file) {
+			w.WriteHeader(404)
+			return
+		}
 		if kind == "original" {
-			if !strings.HasPrefix(file, "/media/") {
+			if filepath.Clean(file) != file || !strings.HasPrefix(file, "/media/") {
 				w.WriteHeader(404)
 				return
 			}

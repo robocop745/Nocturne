@@ -14,7 +14,7 @@ export default defineConfig({
       url: 'http://127.0.0.1:4187/api/health',
     },
     {
-      command: 'node build',
+      command: 'node server.mjs',
       url: baseURL,
       env: {
         HOST: '127.0.0.1',

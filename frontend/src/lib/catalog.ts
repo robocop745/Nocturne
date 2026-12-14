@@ -72,7 +72,12 @@ export type Stream = {
   url: string;
   offset_seconds: number;
 };
-export type User = { username: string; role: 'admin' | 'user' };
+export type User = {
+  mfa?: boolean;
+  enroll?: boolean;
+  username: string;
+  role: 'admin' | 'user';
+};
 export function time(seconds: number) {
   const n = Math.max(0, Math.floor(seconds) || 0);
   return [
@@ -88,7 +93,9 @@ export const resolution = (height: number) =>
 export class ApiError extends Error {
   constructor(readonly status: number) {
     const messages: Record<number, string> = {
-      401: 'Name oder Passwort falsch.',
+      400: 'Bitte prüfe die Eingaben.',
+      401: 'Name, Passwort oder Sicherheitscode falsch.',
+      409: 'Konflikt. Prüfe den aktuellen Stand und versuche es erneut.',
       403: 'Zugriff verweigert.',
       404: 'Diese Ressource ist nicht verfügbar.',
       429: 'Zu viele Versuche. Bitte kurz warten.',
@@ -108,11 +115,13 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
       )
         return report;
     }
-    if (res.status === 401 && !path.startsWith('auth/'))
+    if (res.status === 401 && path !== 'auth/login' && path !== 'auth/me')
       window.dispatchEvent(new Event('sessionexpired'));
     throw new ApiError(res.status);
   }
-  return res.status === 204 ? (undefined as T) : res.json();
+  return res.status === 204 || res.status === 202
+    ? (undefined as T)
+    : res.json();
 }
 export function post<T = void>(path: string, data: unknown, keepalive = false) {
   return api<T>(path, {

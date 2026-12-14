@@ -2,11 +2,16 @@ import { env } from '$env/dynamic/private';
 import { error, type RequestHandler } from '@sveltejs/kit';
 
 const read =
-  /^(tags|admin\/whisparr(?:\/status)?|health|auth\/me|home|search|suggest|photos|(?:studios|performers)(?:\/\d+)?|scenes\/\d+(?:\/playback)?|media\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*(?:\.[a-zA-Z0-9]+)?)$/;
+  /^(tags|admin\/(?:users|system)|admin\/whisparr(?:\/status)?|health|auth\/(?:me|sessions)|home|search|suggest|photos|(?:studios|performers)(?:\/\d+)?|scenes\/\d+(?:\/playback)?|media\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*(?:\.[a-zA-Z0-9]+)?)$/;
 const write =
-  /^(admin\/trickplay|admin\/search\/reindex|webhooks\/whisparr|admin\/whisparr(?:\/(?:test|sync))?|auth\/(?:login|logout)|scenes\/\d+\/(?:interaction|tags))$/;
+  /^(admin\/(?:trickplay|users|previews|cache)|admin\/search\/reindex|webhooks\/whisparr|admin\/whisparr(?:\/(?:test|sync|rotate))?|auth\/(?:login|logout|setup|activate|revoke)|scenes\/\d+\/(?:interaction|tags))$/;
 
-const proxy: RequestHandler = async ({ request, params, url }) => {
+const proxy: RequestHandler = async ({
+  request,
+  params,
+  url,
+  getClientAddress,
+}) => {
   const path = params.path ?? '';
   const post = !['GET', 'HEAD'].includes(request.method);
   if (['PUT', 'DELETE'].includes(request.method) && path !== 'admin/whisparr')
@@ -25,6 +30,12 @@ const proxy: RequestHandler = async ({ request, params, url }) => {
     const value = request.headers.get(key);
     if (value) headers.set(key, value);
   }
+  // Append the actual socket peer. Go discards every hop left of the first untrusted IP.
+  const peer = getClientAddress();
+  const prior =
+    request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip');
+  headers.set('x-forwarded-for', prior ? prior + ', ' + peer : peer);
+  headers.set('user-agent', request.headers.get('user-agent') || '');
   headers.set('accept-encoding', 'identity');
   const upstream = await fetch(
     (env.API_ORIGIN || 'http://127.0.0.1:8080') + '/api/' + path + url.search,

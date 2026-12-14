@@ -14,6 +14,7 @@ import (
 )
 
 type Manager struct {
+	direct      int
 	mu          sync.Mutex
 	ctx         context.Context
 	root, cache string
@@ -22,13 +23,14 @@ type Manager struct {
 	jobs        map[string]*job
 }
 type job struct {
-	id, dir   string
-	scene     int64
-	last      time.Time
-	cancel    context.CancelFunc
-	done      chan struct{}
-	ready     chan struct{}
-	published string
+	mode, quality string
+	id, dir       string
+	scene         int64
+	last          time.Time
+	cancel        context.CancelFunc
+	done          chan struct{}
+	ready         chan struct{}
+	published     string
 }
 
 func New(ctx context.Context, root, cache string, gpu bool, ttl time.Duration) *Manager {
@@ -93,7 +95,7 @@ func (m *Manager) Start(client string, s Source, q string, offset float64) (stri
 		return "", e
 	}
 	ctx, cancel := context.WithCancel(m.ctx)
-	j := &job{id: rand.Text(), scene: s.ID, dir: dir, last: time.Now(), cancel: cancel, done: make(chan struct{}), ready: make(chan struct{})}
+	j := &job{mode: s.Mode(q), quality: q, id: rand.Text(), scene: s.ID, dir: dir, last: time.Now(), cancel: cancel, done: make(chan struct{}), ready: make(chan struct{})}
 	m.jobs[client] = j
 	go m.run(ctx, j, s, q, offset)
 	return j.id, nil
@@ -202,4 +204,55 @@ func (m *Manager) readyDir(ctx context.Context, client, id string, scene int64) 
 		return "", os.ErrNotExist
 	}
 	return j.published, nil
+}
+
+func (m *Manager) GPU() bool { return m.gpu }
+func (m *Manager) Direct() func() {
+	m.mu.Lock()
+	m.direct++
+	m.mu.Unlock()
+	return func() { m.mu.Lock(); m.direct--; m.mu.Unlock() }
+}
+
+type Activity struct {
+	Mode    string `json:"mode"`
+	Quality string `json:"quality"`
+	Encoder string `json:"encoder"`
+}
+
+func (m *Manager) Status() []Activity {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []Activity{}
+	for range m.direct {
+		out = append(out, Activity{Mode: "direct", Quality: "original"})
+	}
+	for _, j := range m.jobs {
+		a := Activity{Mode: j.mode, Quality: j.quality}
+		select {
+		case <-j.ready:
+			if j.mode == "transcode" {
+				a.Encoder = "nvenc"
+				if filepath.Base(j.published) == "cpu" {
+					a.Encoder = "cpu"
+				}
+			}
+		default:
+			select {
+			case <-j.done:
+				continue
+			default:
+				a.Encoder = "starting"
+			}
+		}
+		out = append(out, a)
+	}
+	return out
+}
+func (m *Manager) Clear() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for client := range m.jobs {
+		m.stop(client)
+	}
 }

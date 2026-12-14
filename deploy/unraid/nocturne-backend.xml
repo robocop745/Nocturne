@@ -1,0 +1,33 @@
+<?xml version='1.0' encoding='utf-8'?>
+<Container version="2">
+  <Name>nocturne-backend</Name>
+  <Repository>nocturne-backend:local</Repository>
+  <Registry />
+  <Network>nocturne</Network>
+  <MyIP>172.30.96.2</MyIP>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Project>https://github.com/robocop745/Nocturne</Project>
+  <Overview>Nocturne – API und Medienverarbeitung</Overview>
+  <Category>MediaServer:Video</Category>
+  <WebUI />
+  <ExtraParams>--user=99:100 --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --tmpfs=/tmp:rw,noexec,nosuid,size=64m</ExtraParams>
+  <Config Name="/media" Target="/media" Default="/mnt/user/media" Mode="ro" Description="Medienbibliothek" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/media</Config>
+  <Config Name="/appdata/config" Target="/appdata/config" Default="/mnt/user/appdata/nocturne/config" Mode="ro" Description="Konfiguration" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/nocturne/config</Config>
+  <Config Name="/appdata/cache" Target="/appdata/cache" Default="/mnt/user/appdata/nocturne/cache" Mode="rw" Description="Bilder, HLS und Trickplay" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/nocturne/cache</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="Muss zu --user passen" Type="Variable" Display="always" Required="true" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Muss zu --user passen" Type="Variable" Display="always" Required="true" Mask="false">100</Config>
+  <Config Name="DATABASE_URL" Target="DATABASE_URL" Default="" Mode="" Description="Siehe Unraid-Anleitung für PostgreSQL 17" Type="Variable" Display="always" Required="true" Mask="true" />
+  <Config Name="MEILI_URL" Target="MEILI_URL" Default="http://nocturne-search:7700" Mode="" Description="" Type="Variable" Display="always" Required="true" Mask="false">http://nocturne-search:7700</Config>
+  <Config Name="MEILI_API_KEY" Target="MEILI_API_KEY" Default="" Mode="" Description="Privater Meilisearch-Schlüssel" Type="Variable" Display="always" Required="true" Mask="true" />
+  <Config Name="ENCRYPTION_KEY" Target="ENCRYPTION_KEY" Default="" Mode="" Description="64 Hexzeichen, dauerhaft sichern" Type="Variable" Display="always" Required="true" Mask="true" />
+  <Config Name="ADMIN_USER" Target="ADMIN_USER" Default="admin" Mode="" Description="" Type="Variable" Display="always" Required="true" Mask="false">admin</Config>
+  <Config Name="ADMIN_PASSWORD" Target="ADMIN_PASSWORD" Default="" Mode="" Description="Nur für den Erststart, mindestens 16 Zeichen" Type="Variable" Display="always" Required="false" Mask="true" />
+  <Config Name="PUBLIC_ORIGIN" Target="PUBLIC_ORIGIN" Default="https://nocturne.example.org" Mode="" Description="Öffentliche HTTPS-Origin ohne abschließenden Slash" Type="Variable" Display="always" Required="true" Mask="false">https://nocturne.example.org</Config>
+  <Config Name="TRUSTED_PROXIES" Target="TRUSTED_PROXIES" Default="172.30.96.3/32" Mode="" Description="Frontend und ggf. Reverse Proxy als CIDRs" Type="Variable" Display="always" Required="true" Mask="false">172.30.96.3/32</Config>
+  <Config Name="REQUIRE_2FA_FOR_ADMINS" Target="REQUIRE_2FA_FOR_ADMINS" Default="false" Mode="" Description="" Type="Variable" Display="always" Required="true" Mask="false">false</Config>
+  <Config Name="REQUIRE_2FA_ALL" Target="REQUIRE_2FA_ALL" Default="false" Mode="" Description="" Type="Variable" Display="always" Required="true" Mask="false">false</Config>
+  <Config Name="TRANSCODER_HWACCEL" Target="TRANSCODER_HWACCEL" Default="auto" Mode="" Description="auto, nvenc oder cpu" Type="Variable" Display="always" Required="true" Mask="false">auto</Config>
+  <Config Name="NVIDIA_VISIBLE_DEVICES" Target="NVIDIA_VISIBLE_DEVICES" Default="void" Mode="" Description="GPU-UUID mit NVIDIA Runtime" Type="Variable" Display="always" Required="true" Mask="false">void</Config>
+  <Config Name="NVIDIA_DRIVER_CAPABILITIES" Target="NVIDIA_DRIVER_CAPABILITIES" Default="compute,video,utility" Mode="" Description="" Type="Variable" Display="always" Required="true" Mask="false">compute,video,utility</Config>
+</Container>

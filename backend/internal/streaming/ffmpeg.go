@@ -33,7 +33,7 @@ func (s Source) Mode(quality string) string {
 }
 func Open(root, path string) (*os.File, error) {
 	rel, ok := strings.CutPrefix(path, "/media/")
-	if !ok || !filepath.IsLocal(rel) {
+	if !ok || filepath.Clean(path) != path || !filepath.IsLocal(rel) {
 		return nil, os.ErrPermission
 	}
 	f, err := os.OpenInRoot(root, rel)

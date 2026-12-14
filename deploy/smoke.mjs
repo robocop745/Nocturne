@@ -6,7 +6,18 @@ const login = (value, site=origin) => call('auth/login',{
  method:'POST', headers:{origin:site,'content-type':'application/json'},
  body:JSON.stringify({username,password:value})
 });
-assert.match(await (await fetch(origin)).text(),/Nocturne/);
+for (const path of ['/', '/robots.txt', '/moon.svg', '/api/health']) {
+  const response = await fetch(origin + path);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('x-robots-tag'), 'noindex, nofollow, noarchive');
+  assert.equal(response.headers.get('x-frame-options'), 'DENY');
+  assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(response.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  const body = await response.text();
+  if (path === '/') assert.match(body, /Nocturne/);
+  if (path === '/robots.txt') assert.match(body, /Disallow: \//);
+}
 assert.deepEqual(await (await call('health')).json(),{postgres:true,meilisearch:true});
 assert.equal((await call('auth/me')).status,401);
 assert.equal((await login('invalid','https://invalid.example')).status,403);

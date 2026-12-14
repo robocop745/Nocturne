@@ -127,6 +127,16 @@ func TestWhisparr(t *testing.T) {
 		t.Fatal("secret leak")
 	}
 	body := fmt.Sprintf(`{"id":%d}`, id)
+	rotated := call("POST", base+"/rotate", body, 200)
+	call("POST", hook, `{"eventType":"Test"}`, 401)
+	var rotation struct {
+		Token string `json:"webhook_token"`
+	}
+	if json.Unmarshal([]byte(rotated), &rotation) != nil || rotation.Token == "" {
+		t.Fatal("rotation")
+	}
+	token = rotation.Token
+	call("POST", hook, `{"eventType":"Test"}`, 204)
 	call("PUT", base, body, 200)
 	call("POST", base+"/test", body, 204)
 	call("POST", base+"/sync", body, 202)
@@ -235,6 +245,22 @@ func TestWhisparr(t *testing.T) {
 	}
 	pic := detail.Sets[0].Pictures[0]
 	ranged(pic.Original)
+	var original string
+	if e = pool.QueryRow("SELECT path FROM pictures WHERE id=$1", pic.ID).Scan(&original); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = pool.Exec("UPDATE pictures SET path='/media/../escape.jpg',thumbnail_webp_path='../outside.webp' WHERE id=$1", pic.ID); e != nil {
+		t.Fatal(e)
+	}
+	call("GET", pic.Original, "", 404)
+	call("GET", pic.Thumbnail, "", 404)
+	if _, e = pool.Exec("UPDATE pictures SET path=$1 WHERE id=$2", original, pic.ID); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.repair(t.Context(), root, worker.Cache); e != nil {
+		t.Fatal(e)
+	}
+	call("GET", pic.Thumbnail, "", 200)
 	if os.Getenv("TEST_LIVE_PLAYER") == "1" {
 		router.Get("/api/auth/me", s.me)
 		live := httptest.NewServer(router)

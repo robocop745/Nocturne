@@ -23,17 +23,28 @@ func New(key string) (*Vault, error) {
 	a, e := cipher.NewGCM(b)
 	return &Vault{a}, e
 }
-func aad(id int64) []byte { return []byte(fmt.Sprintf("whisparr_instances:%d", id)) }
 func (v *Vault) Seal(id int64, key string) []byte {
-	n := make([]byte, v.a.NonceSize())
-	rand.Read(n)
-	return v.a.Seal(append([]byte{1}, n...), n, []byte(key), aad(id))
+	return v.seal(fmt.Sprintf("whisparr_instances:%d", id), key)
 }
 func (v *Vault) Open(id int64, data []byte) (string, error) {
+	return v.open(fmt.Sprintf("whisparr_instances:%d", id), data)
+}
+func (v *Vault) SealTOTP(uid int64, secret string) []byte {
+	return v.seal(fmt.Sprintf("users:totp:%d", uid), secret)
+}
+func (v *Vault) OpenTOTP(uid int64, data []byte) (string, error) {
+	return v.open(fmt.Sprintf("users:totp:%d", uid), data)
+}
+func (v *Vault) seal(domain, key string) []byte {
+	n := make([]byte, v.a.NonceSize())
+	rand.Read(n)
+	return v.a.Seal(append([]byte{1}, n...), n, []byte(key), []byte(domain))
+}
+func (v *Vault) open(domain string, data []byte) (string, error) {
 	end := 1 + v.a.NonceSize()
 	if len(data) <= end+v.a.Overhead() || data[0] != 1 {
 		return "", errors.New("invalid envelope")
 	}
-	p, e := v.a.Open(nil, data[1:end], data[end:], aad(id))
+	p, e := v.a.Open(nil, data[1:end], data[end:], []byte(domain))
 	return string(p), e
 }

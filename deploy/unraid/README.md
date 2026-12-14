@@ -1,0 +1,57 @@
+# Nocturne als Einzelcontainer auf Unraid
+
+Die beiden DockerMan-Vorlagen verwenden lokal gebaute Images. Sie setzen ein eigenes Bridge-Netz, einen TLS-Proxy und eine feste Frontend-IP voraus. Nur das Frontend ist ein Einstiegspunkt. Prüfe vorab, dass 172.30.96.0/28 frei ist. Bei einer Änderung Netzwerk, feste IPs und TRUSTED_PROXIES gemeinsam anpassen.
+
+## 1. Images und Speicher vorbereiten
+
+Im ausgecheckten Repository auf dem Unraid-Host ausführen. Für PostgreSQL den Poolnamen und das lokale Dateisystem prüfen. Der PostgreSQL-Pfad muss auf dem Pool verbleiben und vom Mover ausgeschlossen sein.
+
+```sh
+docker network create --subnet=172.30.96.0/28 --ip-range=172.30.96.8/29 nocturne
+docker build -t nocturne-backend:local backend
+docker build -t nocturne-frontend:local frontend
+docker build -t nocturne-search:local -f deploy/Meili.Dockerfile deploy
+mkdir -p /mnt/cache/appdata/nocturne/postgres
+mkdir -p /mnt/user/appdata/nocturne/{config,cache,search}
+chown 99:100 /mnt/user/appdata/nocturne/cache
+chown 1000:1000 /mnt/user/appdata/nocturne/search
+chmod 750 /mnt/user/appdata/nocturne/{cache,search}
+cp deploy/unraid/nocturne-*.xml /boot/config/plugins/dockerMan/templates-user/
+```
+
+Die XML-Dateien enthalten keine echten Zugangsdaten. DockerMan speichert eingegebene Variablen auch bei maskierter Anzeige auf dem Boot-Stick. Schütze Unraid-Zugang und Sicherungen entsprechend. Für Passwort, Meilisearch-Schlüssel, ENCRYPTION_KEY und Admin-Erstpasswort jeweils separat `openssl rand -hex 32` ausführen und die Werte im Passwortmanager sichern.
+
+## 2. PostgreSQL 17 und Meilisearch
+
+Unter **Docker → Add Container** jeden Dienst im Netzwerk `Custom: nocturne` anlegen. Keine Host-Ports für diese beiden Dienste und das Backend eintragen. Automatischen Start in der Reihenfolge Datenbank, Suche, Backend, Frontend konfigurieren.
+
+1. `nocturne-db` mit Image `postgres:17-alpine`, POSTGRES_USER=nocturne, POSTGRES_DB=nocturne und POSTGRES_PASSWORD anlegen. Den Poolpfad `/mnt/cache/appdata/nocturne/postgres` nach `/var/lib/postgresql/data` (rw) mappen. Das offizielle Image initialisiert die Berechtigungen. Keine App-PUID erzwingen. In Extra Parameters `--security-opt=no-new-privileges:true --cap-drop=ALL --cap-add=CHOWN --cap-add=DAC_OVERRIDE --cap-add=FOWNER --cap-add=SETUID --cap-add=SETGID --read-only --tmpfs=/tmp:rw,noexec,nosuid,size=64m --tmpfs=/var/run/postgresql:rw,noexec,nosuid,size=16m --health-cmd="pg_isready -U nocturne -d nocturne" --health-interval=10s` eintragen.
+2. `nocturne-search` mit Image `nocturne-search:local` anlegen. MEILI_ENV=production, MEILI_NO_ANALYTICS=true und MEILI_MASTER_KEY setzen. Den Ordner `/mnt/user/appdata/nocturne/search` nach `/meili_data` (rw) mappen. Extra Parameters sind `--security-opt=no-new-privileges:true --read-only --cap-drop=ALL --tmpfs=/tmp:rw,noexec,nosuid,size=64m`. Das Image nutzt UID/GID 1000 und enthält den Healthcheck.
+3. Beide Dienste starten und in `docker ps` den Zustand healthy abwarten.
+
+## 3. Backend, Frontend und TLS
+
+1. **Add Container → Template → nocturne-backend** wählen. Feste IP 172.30.96.2 kontrollieren. Für DATABASE_URL `postgres://nocturne:PASSWORT@nocturne-db:5432/nocturne?sslmode=disable` mit dem generierten Hexpasswort einsetzen. Diese Verbindung nur im isolierten Docker-Netz verwenden. MEILI_API_KEY mit dem Suchschlüssel belegen, ENCRYPTION_KEY dauerhaft setzen. ADMIN_PASSWORD nur für die Erstinstallation setzen.
+2. Medienquelle z. B. `/mnt/user/media` nach `/media` ausschließlich **Read Only** einbinden. Der Benutzer 99 mit Gruppe 100 braucht Lese- und Verzeichniszugriff. Nur der Cache ist beschreibbar. Bei anderer UID/GID sowohl PUID/PGID als auch `--user=99:100` in den App-Vorlagen und die Cache-Rechte anpassen.
+3. Optional das NVIDIA-Driver-Plugin einrichten, GPU-UUID mit `nvidia-smi -L` ermitteln, im Backend `--runtime=nvidia` zu Extra Parameters hinzufügen und NVIDIA_VISIBLE_DEVICES auf die vollständige GPU-UUID setzen. NVIDIA_DRIVER_CAPABILITIES=compute,video,utility beibehalten. Bei auto oder nvenc prüft der Start einen echten Encode. CPU erzwingen mit TRANSCODER_HWACCEL=cpu. Status in Administration → System prüfen.
+4. PUBLIC_ORIGIN auf die externe HTTPS-Adresse ohne abschließenden Slash setzen. In TRUSTED_PROXIES die feste Frontend-IP 172.30.96.3/32 und die **tatsächliche Quell-IP des TLS-Proxys** als einzelne CIDRs eintragen. Bei einem Proxy mit 172.30.96.4 beispielsweise `172.30.96.3/32,172.30.96.4/32`. Der äußerste Proxy muss eingehende X-Forwarded-For und X-Real-IP überschreiben. Keine Client-Netze eintragen. Backend starten und Healthcheck abwarten.
+5. Vorlage **nocturne-frontend** mit IP 172.30.96.3 wählen und ORIGIN identisch zu PUBLIC_ORIGIN setzen. TLS-Proxy an das Netzwerk anschließen und intern an `http://nocturne-frontend:3000` weiterleiten. In diesem Fall das Host-Port-Mapping entfernen. Bei einem externen Proxy den Host-Port nur für den Proxy erreichbar machen. Host, Origin, Cookies und Range erhalten. Kein Proxy-Caching für /api. Die Weboberfläche über die konfigurierte HTTPS-Adresse öffnen.
+6. Als Admin anmelden. ADMIN_PASSWORD aus der Backend-Vorlage entfernen und Container neu erstellen. In Profil die 2FA einrichten und Wiederherstellungscodes getrennt sichern. REQUIRE_2FA_FOR_ADMINS oder REQUIRE_2FA_ALL bei Bedarf auf true setzen. Serverzeit per NTP synchronisieren.
+
+## 4. Whisparr v3 Eros verbinden
+
+1. In Administration → Whisparr die Instanz-URL mit intern erreichbarem Namen und den API-Key eintragen. Bei getrennten Netzen die tatsächlich erreichbare Adresse verwenden.
+2. Ist derselbe Medienbestand in Whisparr unter `/data/media` und in Nocturne unter `/media` sichtbar, die Zuordnung `/data/media` → `/media` setzen. Aus `/data/media/Studio/Film/movie.mp4` wird `/media/Studio/Film/movie.mp4`. Verbindung testen und speichern.
+3. Webhook-URL und einmal angezeigten Token kopieren. In Whisparr unter Settings → Connect → Webhook die URL mit Pfad `/api/webhooks/whisparr`, Methode POST, JSON und benutzerdefiniertem Header `X-Webhook-Token` eintragen. Import, Upgrade, Rename und Movie File Delete auswählen. Testen und speichern. Nach jeder Rotation den Header sofort aktualisieren. Kein Token im Querystring.
+4. Full-Sync starten und Zähler prüfen. Unter System bei Bedarf die Vorschauen nacherzeugen oder den Suchindex neu aufbauen. Das Leeren des HLS-Caches beendet laufende HLS-Sitzungen.
+
+## 5. Backup und Wiederherstellung
+
+Vor Updates die Datenbank mit `docker exec nocturne-db pg_dump -U nocturne -Fc nocturne > nocturne.dump` an einen geschützten Ort sichern. Medien separat sichern. ENCRYPTION_KEY, Vorlagen und Zugangsdaten getrennt vom Dump verwahren. Für die Wiederherstellung App-Container stoppen, ein frisches PostgreSQL-17-Volume mit denselben Rollen bereitstellen und den Dump in die leere Datenbank einspielen.
+
+```sh
+docker exec -i nocturne-db pg_restore -U nocturne -d nocturne --exit-on-error < nocturne.dump
+docker exec nocturne-db psql -U nocturne -d nocturne -c 'DELETE FROM sessions'
+```
+
+Den ursprünglichen ENCRYPTION_KEY eintragen. Suchindex und Cache können neu erstellt werden. Dienste in Startreihenfolge hochfahren, Anmeldung und Whisparr-Verbindung prüfen. Nach einem Restore können seit dem Backup verbrauchte Recovery-Codes wieder gültig sein. Den Dump entsprechend wie ein Geheimnis behandeln. Für Updates Images aus dem gewünschten Git-Stand neu bauen und Container mit den bestehenden Vorlagen neu erstellen.

@@ -1,0 +1,18 @@
+<?xml version='1.0' encoding='utf-8'?>
+<Container version="2">
+  <Name>nocturne-frontend</Name>
+  <Repository>nocturne-frontend:local</Repository>
+  <Registry />
+  <Network>nocturne</Network>
+  <MyIP>172.30.96.3</MyIP>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Project>https://github.com/robocop745/Nocturne</Project>
+  <Overview>Nocturne – Weboberfläche und API-Proxy</Overview>
+  <Category>MediaServer:Video</Category>
+  <WebUI>http://[IP]:[PORT:3000]</WebUI>
+  <ExtraParams>--user=99:100 --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --tmpfs=/tmp:rw,noexec,nosuid,size=64m</ExtraParams>
+  <Config Name="3000" Target="3000" Default="3000" Mode="tcp" Description="Weboberfläche, nur intern erreichbar machen" Type="Port" Display="always" Required="true" Mask="false">3000</Config>
+  <Config Name="ORIGIN" Target="ORIGIN" Default="https://nocturne.example.org" Mode="" Description="Identisch mit PUBLIC_ORIGIN" Type="Variable" Display="always" Required="true" Mask="false">https://nocturne.example.org</Config>
+  <Config Name="API_ORIGIN" Target="API_ORIGIN" Default="http://nocturne-backend:8080" Mode="" Description="" Type="Variable" Display="always" Required="true" Mask="false">http://nocturne-backend:8080</Config>
+</Container>
