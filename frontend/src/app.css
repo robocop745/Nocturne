@@ -1,0 +1,10 @@
+@import "tailwindcss";
+@layer base {
+ body {color-scheme:dark; background:radial-gradient(ellipse at 50% 25%,#241c3d,transparent 58%),#0c0c13;color:#fafafa;min-height:100svh}
+ button {cursor:pointer}
+ button:focus-visible {outline:2px solid #c4b5fd}
+ nav button {color:#a1a1aa}
+ nav button[aria-pressed=true] {color:#c4b5fd}
+ label {display:block;font-size:.875rem;color:#ddd}
+ input {display:block;width:100%;margin:.5rem 0 1.25rem;padding:.8rem;border:1px solid #393944;border-radius:.75rem;background:#0c0c13;font-size:1rem;outline-color:#c4b5fd}
+}

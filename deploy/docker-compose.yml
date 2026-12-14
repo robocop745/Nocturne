@@ -1,0 +1,69 @@
+name: nocturne
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt: [no-new-privileges:true]
+  read_only: true
+  cap_drop: [ALL]
+  tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    environment:
+      POSTGRES_DB: nocturne
+      POSTGRES_USER: nocturne
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nocturne -d nocturne"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+  meilisearch:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: Meili.Dockerfile
+    environment:
+      MEILI_ENV: production
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?required}
+      MEILI_NO_ANALYTICS: "true"
+    volumes:
+      - index:/meili_data
+  backend:
+    <<: *hardening
+    build: ../backend
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      DATABASE_URL: postgres://nocturne:${POSTGRES_PASSWORD}@postgres:5432/nocturne?sslmode=disable
+      MEILI_URL: http://meilisearch:7700
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?required}
+      ALLOW_HTTP: ${ALLOW_HTTP:-false}
+    volumes:
+      - ${MEDIA_PATH:-./appdata/media}:/media:ro
+      - ${APPDATA:-./appdata}/config:/appdata/config:ro
+      - ${APPDATA:-./appdata}/cache:/appdata/cache
+    depends_on:
+      postgres:
+        condition: service_healthy
+      meilisearch:
+        condition: service_started
+  frontend:
+    <<: *hardening
+    build: ../frontend
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      ORIGIN: ${PUBLIC_ORIGIN}
+      API_ORIGIN: http://backend:8080
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:3000:3000"
+    depends_on: [backend]
+volumes:
+  pgdata:
+  index:

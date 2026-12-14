@@ -1,0 +1,179 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"github.com/go-chi/chi/v5"
+	"golang.org/x/time/rate"
+	"io"
+	"net"
+	"net/http"
+	"nocturne/internal/auth"
+	"nocturne/internal/config"
+	"sync"
+	"time"
+)
+
+type server struct {
+	db            *sql.DB
+	secure        bool
+	search, dummy string
+	slots         chan struct{}
+	mu            sync.Mutex
+	peers         map[string]*rate.Limiter
+}
+type user struct {
+	ID   int64  `json:"id"`
+	Name string `json:"username"`
+	Role string `json:"role"`
+}
+
+func New(db *sql.DB, c config.Config) http.Handler {
+	s := &server{db: db, secure: c.Secure, search: c.Search, dummy: auth.Hash(rand.Text()), slots: make(chan struct{}, 3), peers: make(map[string]*rate.Limiter)}
+	r := chi.NewRouter()
+	origin := c.Origin
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			if r.Method == http.MethodPost && r.Header.Get("Origin") != origin {
+				w.WriteHeader(403)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	r.Get("/api/health", s.health)
+	r.Post("/api/auth/login", s.login)
+	r.Post("/api/auth/logout", s.logout)
+	r.Get("/api/auth/me", s.me)
+	return r
+}
+func respond(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+func (s *server) health(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	pg := s.db.PingContext(ctx) == nil
+	req, err := http.NewRequestWithContext(ctx, "GET", s.search+"/health", nil)
+	search := false
+	if err == nil {
+		res, err := http.DefaultClient.Do(req)
+		if err == nil {
+			defer res.Body.Close()
+			var h struct{ Status string }
+			search = res.StatusCode == 200 && json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&h) == nil && h.Status == "available"
+		}
+	}
+	status := 200
+	if !pg || !search {
+		status = 503
+	}
+	respond(w, status, map[string]bool{"postgres": pg, "meilisearch": search})
+}
+func (s *server) allow(addr string) bool {
+	ip, _, _ := net.SplitHostPort(addr)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.peers[ip] == nil {
+		if len(s.peers) >= 4096 {
+			for k, v := range s.peers {
+				if v.Tokens() >= 5 {
+					delete(s.peers, k)
+				}
+			}
+			if len(s.peers) >= 4096 {
+				return false
+			}
+		}
+		s.peers[ip] = rate.NewLimiter(rate.Every(10*time.Second), 5)
+	}
+	return s.peers[ip].Allow()
+}
+
+const cookieName = "nocturne_session"
+
+func (s *server) cookie(w http.ResponseWriter, value string, age int) {
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: value, Path: "/", HttpOnly: true, Secure: s.secure, SameSite: http.SameSiteStrictMode, MaxAge: age})
+}
+func digest(token string) []byte { sum := sha256.Sum256([]byte(token)); return sum[:] }
+func (s *server) login(w http.ResponseWriter, r *http.Request) {
+	if !s.allow(r.RemoteAddr) {
+		w.WriteHeader(429)
+		return
+	}
+	select {
+	case s.slots <- struct{}{}:
+		defer func() { <-s.slots }()
+	default:
+		w.WriteHeader(429)
+		return
+	}
+	var input struct{ Username, Password string }
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	if dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF || len(input.Username) > 64 || len(input.Password) > 256 {
+		w.WriteHeader(400)
+		return
+	}
+	var u user
+	var hash string
+	var mfa bool
+	ctx := r.Context()
+	err := s.db.QueryRowContext(ctx, "SELECT id,username,role,password_hash,totp_secret IS NOT NULL FROM users WHERE lower(username)=lower($1)", input.Username).Scan(&u.ID, &u.Name, &u.Role, &hash, &mfa)
+	if errors.Is(err, sql.ErrNoRows) {
+		hash = s.dummy
+	} else if err != nil {
+		w.WriteHeader(503)
+		return
+	}
+	if !auth.Verify(hash, input.Password) || err != nil || mfa {
+		w.WriteHeader(401)
+		return
+	}
+	b := make([]byte, 32)
+	rand.Read(b)
+	token := base64.RawURLEncoding.EncodeToString(b)
+	_, err = s.db.ExecContext(ctx, "WITH expired AS (DELETE FROM sessions WHERE expires_at<=now()) INSERT INTO sessions VALUES ($1,$2,now()+interval '24 hours')", digest(token), u.ID)
+	if err != nil {
+		w.WriteHeader(503)
+		return
+	}
+	s.cookie(w, token, 86400)
+	respond(w, 200, u)
+}
+func (s *server) me(w http.ResponseWriter, r *http.Request) {
+	c, err := r.Cookie(cookieName)
+	if err != nil {
+		w.WriteHeader(401)
+		return
+	}
+	var u user
+	err = s.db.QueryRowContext(r.Context(), "SELECT id,username,role FROM sessions JOIN users ON user_id=id WHERE digest=$1 AND expires_at>now()", digest(c.Value)).Scan(&u.ID, &u.Name, &u.Role)
+	if errors.Is(err, sql.ErrNoRows) {
+		w.WriteHeader(401)
+		return
+	}
+	if err != nil {
+		w.WriteHeader(503)
+		return
+	}
+	respond(w, 200, u)
+}
+func (s *server) logout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(cookieName); err == nil {
+		if _, err = s.db.ExecContext(r.Context(), "DELETE FROM sessions WHERE digest=$1", digest(c.Value)); err != nil {
+			w.WriteHeader(503)
+			return
+		}
+	}
+	s.cookie(w, "", -1)
+	w.WriteHeader(204)
+}

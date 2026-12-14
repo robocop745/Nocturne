@@ -1,0 +1,54 @@
+# Nocturne auf Docker und Unraid
+
+Alle Befehle beginnen im Ordner deploy. Für lokale Entwicklung Node 24, Go 1.26.12 und Docker Compose v2 verwenden.
+
+## Erststart
+
+```sh
+node init-env.mjs
+mkdir -p appdata/config appdata/cache appdata/media
+docker compose up -d --build
+curl -fsS --retry 10 --retry-connrefused --retry-delay 2 http://localhost:3000/api/health
+node --env-file=.env smoke.mjs
+```
+
+Der Generator erzeugt drei unabhängige Zufallswerte und überschreibt keine vorhandene .env. Alternativ .env.example kopieren, alle leeren Felder mit unterschiedlichen 32-Byte-Hexwerten belegen und chmod 600 .env setzen. Nur für lokale Entwicklung ist HTTP freigegeben. Die Adresse im Browser muss exakt PUBLIC_ORIGIN entsprechen. Nur das Frontend wird veröffentlicht.
+
+Der erste Start erstellt ADMIN_USER (Standard admin) mit ADMIN_PASSWORD. Den Zugang sicher im Passwortmanager hinterlegen, nach dem Smoke-Test ADMIN_PASSWORD aus .env entfernen und mit `docker compose up -d --no-deps backend` den Container neu erstellen. Änderungen der Variablen setzen kein Passwort zurück. Der Smoke-Test benötigt das aktuelle Passwort und verbraucht zwei Loginversuche. Der Proxy teilt momentan den Login-Limiter aller Nutzer (Burst 5, ein Versuch pro 10 Sekunden). Am TLS-Proxy zusätzlich pro Client begrenzen.
+
+## Lokale Entwicklung
+
+Einen laufenden Compose-Stack zuerst mit `docker compose down` stoppen. Volumes behalten. Für eine neue Installation einmal init-env.mjs ausführen.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --wait postgres meilisearch
+cd ../backend
+go mod download
+go test ./...
+go build ./cmd/server
+set -a
+. ../deploy/.env
+set +a
+export DATABASE_URL="postgres://nocturne:$POSTGRES_PASSWORD@127.0.0.1:5432/nocturne?sslmode=disable"
+export MEILI_URL=http://127.0.0.1:7700 LISTEN_ADDR=127.0.0.1:8080
+./server
+```
+
+Nur selbst erstellte, shell-kompatible .env einlesen. In einem zweiten Terminal ab frontend:
+
+```sh
+npm ci
+npm run check
+npm run build
+npm run dev -- --port 3000 --strictPort
+```
+
+Die lokalen Ports 5432 und 7700 sind nur an Loopback gebunden. GET /api/health erwartet postgres und meilisearch jeweils true. POST /api/auth/login erwartet JSON mit username und password, GET /api/auth/me die Sitzung und POST /api/auth/logout widerruft sie. Beide POSTs benötigen den Origin-Header.
+
+## Unraid
+
+- Images mit Compose bauen oder einzeln mit den jeweiligen Build-Kontexten backend, frontend und deploy (Meili.Dockerfile). Container im selben benutzerdefinierten Bridge-Netz wie in docker-compose.yml benennen. PostgreSQL und Meilisearch ohne veröffentlichte Ports betreiben. Das Postgres-Image initialisiert sein Volume selbst und wechselt für den Server zum postgres-Nutzer. Der Meilisearch-Datenordner gehört 1000:1000.
+- APPDATA z. B. /mnt/user/appdata/nocturne und MEDIA_PATH z. B. /mnt/user/media. config und Medien schreibgeschützt einbinden. cache vorab für die gewählte UID/GID beschreibbar machen. PG-Daten lokal auf einem für PostgreSQL geeigneten Dateisystem halten. Vor Updates Datenbank und Konfiguration sichern.
+- Bei Unraid z. B. PUID=99 und PGID=100 mit --user=99:100 für beide App-Container setzen. Falls ein Template das Backend als root startet, wechselt der Entrypoint per gosu zu den explizit gesetzten IDs. Dafür SETUID und SETGID zulassen. Der Standardpfad über --user benötigt keine Capabilities.
+- Für externen Betrieb PUBLIC_ORIGIN auf die vollständige HTTPS-Origin ohne abschließenden Slash setzen, ALLOW_HTTP=false, ORIGIN im Frontend identisch. API_ORIGIN=http://backend:8080. BIND_ADDRESS nur bei Bedarf für einen externen Reverse Proxy anpassen. Proxy muss Origin erhalten und TLS terminieren. Datenbank-URL aus Compose nur im privaten lokalen Netz verwenden.
+- Optional NVIDIA-Treiber und Container Toolkit installieren, dem Backend --runtime=nvidia sowie NVIDIA_VISIBLE_DEVICES mit Geräte-UUID und NVIDIA_DRIVER_CAPABILITIES=compute,video,utility geben. Ohne GPU bleibt der Standard void. Die tatsächliche Encoding-Pipeline folgt in Phase 4.
