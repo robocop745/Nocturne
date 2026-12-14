@@ -15,11 +15,13 @@ import (
 	"net/http"
 	"nocturne/internal/auth"
 	"nocturne/internal/config"
+	"nocturne/internal/search"
 	"sync"
 	"time"
 )
 
 type server struct {
+	index         *search.Manager
 	db            *sql.DB
 	secure        bool
 	search, dummy string
@@ -33,8 +35,9 @@ type user struct {
 	Role string `json:"role"`
 }
 
-func New(db *sql.DB, c config.Config) http.Handler {
-	s := &server{db: db, secure: c.Secure, search: c.Search, dummy: auth.Hash(rand.Text()), slots: make(chan struct{}, 3), peers: make(map[string]*rate.Limiter)}
+func New(ctx context.Context, db *sql.DB, c config.Config) http.Handler {
+	s := &server{index: search.New(db, c.Search, c.SearchKey), db: db, secure: c.Secure, search: c.Search, dummy: auth.Hash(rand.Text()), slots: make(chan struct{}, 3), peers: make(map[string]*rate.Limiter)}
+	go s.index.Run(ctx)
 	r := chi.NewRouter()
 	origin := c.Origin
 	r.Use(func(next http.Handler) http.Handler {

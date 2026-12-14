@@ -2,9 +2,9 @@ import { env } from '$env/dynamic/private';
 import { error, type RequestHandler } from '@sveltejs/kit';
 
 const read =
-  /^(admin\/whisparr(?:\/status)?|health|auth\/me|home|search|suggest|photos|(?:studios|performers)(?:\/\d+)?|scenes\/\d+(?:\/playback)?|media\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*(?:\.[a-zA-Z0-9]+)?)$/;
+  /^(tags|admin\/whisparr(?:\/status)?|health|auth\/me|home|search|suggest|photos|(?:studios|performers)(?:\/\d+)?|scenes\/\d+(?:\/playback)?|media\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*(?:\.[a-zA-Z0-9]+)?)$/;
 const write =
-  /^(webhooks\/whisparr|admin\/whisparr(?:\/(?:test|sync))?|auth\/(?:login|logout)|scenes\/\d+\/(?:interaction|tags))$/;
+  /^(admin\/search\/reindex|webhooks\/whisparr|admin\/whisparr(?:\/(?:test|sync))?|auth\/(?:login|logout)|scenes\/\d+\/(?:interaction|tags))$/;
 
 const proxy: RequestHandler = async ({ request, params, url }) => {
   const path = params.path ?? '';

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"nocturne/internal/crypto"
 	"nocturne/internal/db"
 	"nocturne/internal/imaging"
+	"nocturne/internal/search"
 	"nocturne/internal/whisparr"
 	"os"
 	"strings"
@@ -64,6 +66,17 @@ func TestWhisparr(t *testing.T) {
 	worker := &whisparr.Worker{DB: pool, Root: root, Cache: imaging.Cache(t.TempDir()), Vault: v}
 	router := chi.NewRouter()
 	s := &server{db: pool}
+	if endpoint := os.Getenv("TEST_MEILI_URL"); endpoint != "" {
+		s.index = search.New(pool, endpoint, os.Getenv("TEST_MEILI_KEY"))
+		if e = s.index.Sync(t.Context(), true); e != nil {
+			t.Fatal(e)
+		}
+		worker.Changed = s.index.Changed
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { defer close(done); s.index.Run(ctx) }()
+		defer func() { cancel(); <-done }()
+	}
 	s.importRoutes(router, worker)
 	s.photoRoutes(router, worker)
 	var token string
@@ -118,6 +131,21 @@ func TestWhisparr(t *testing.T) {
 	if e = pool.QueryRow("SELECT id FROM scenes WHERE instance_id=$1 AND picture_count=2", id).Scan(&sid); e != nil {
 		t.Fatal(e)
 	}
+	assertIndexed := func(want int) {
+		if s.index == nil {
+			return
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			res, e := s.index.Find(t.Context(), search.Filters{Page: 1}, []int64{sid}, false)
+			if e == nil && res.TotalHits == want {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("worker did not synchronize movie %d", sid)
+	}
+	assertIndexed(1)
 	var tag int64
 	if e = pool.QueryRow("INSERT INTO tags(name,source,owner_id) SELECT $1,'custom',user_id FROM sessions WHERE digest=$2 RETURNING id", rand.Text(), digest(session)).Scan(&tag); e != nil {
 		t.Fatal(e)
@@ -144,8 +172,42 @@ func TestWhisparr(t *testing.T) {
 	call("GET", pic.Thumbnail, "", 200)
 	call("GET", pic.Original, "", 200)
 	call("GET", pic.Original+"a", "", 403)
+	// A valid session-bound signature cannot override a later deny rule.
+	var denied int64
+	if e = pool.QueryRow(`INSERT INTO user_tag_rules(user_id,tag_id,policy)
+ SELECT se.user_id,t.id,'deny' FROM sessions se CROSS JOIN tags t JOIN scene_tags st ON st.tag_id=t.id
+ WHERE se.digest=$1 AND st.scene_id=$2 AND t.source='stashdb' RETURNING tag_id`, digest(session), sid).Scan(&denied); e != nil {
+		t.Fatal(e)
+	}
+	clearRule := func() {
+		pool.Exec("DELETE FROM user_tag_rules WHERE tag_id=$1 AND user_id=(SELECT user_id FROM sessions WHERE digest=$2)", denied, digest(session))
+	}
+	defer clearRule()
+	call("GET", pic.Original, "", 404)
+	call("GET", pic.Thumbnail, "", 404)
+	call("GET", detail.Poster, "", 404)
+	call("GET", scene, "", 404)
+	if raw := call("GET", "/api/photos", "", 200); strings.TrimSpace(raw) != "[]" {
+		t.Fatal("hidden photo set")
+	}
+	clearRule()
+	if s.index != nil {
+		var home struct {
+			Recent []struct{ Poster string }
+			Sets   []photoSet
+		}
+		if json.Unmarshal([]byte(call("GET", "/api/home", "", 200)), &home) != nil || len(home.Sets) != 1 || len(home.Recent) != 1 {
+			t.Fatal("home")
+		}
+		call("GET", home.Recent[0].Poster, "", 200)
+		call("GET", home.Sets[0].Cover, "", 200)
+		if !strings.Contains(call("GET", "/api/search?pictures=1", "", 200), "poster") {
+			t.Fatal("photos filter")
+		}
+	}
 	call("POST", hook, `{"eventType":"MovieFileDelete","movie":{"id":42},"movieFile":{"id":21}}`, 202)
 	wait()
 	call("GET", scene, "", 404)
+	assertIndexed(0)
 	call("DELETE", base, body, 204)
 }

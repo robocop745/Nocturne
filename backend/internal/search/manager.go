@@ -1,0 +1,218 @@
+package search
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+type object = map[string]any
+type Manager struct {
+	db       *sql.DB
+	url, key string
+	mu       sync.Mutex
+	version  int64
+	hashes   map[string]map[int64][32]byte
+	wake     chan struct{}
+}
+
+func New(db *sql.DB, url, key string) *Manager {
+	return &Manager{db: db, url: url, key: key, wake: make(chan struct{}, 1)}
+}
+func (m *Manager) Changed() {
+	select {
+	case m.wake <- struct{}{}:
+	default:
+	}
+}
+func (m *Manager) Run(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		child, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		if err := m.Sync(child, false); err != nil {
+			log.Printf("search sync: %v", err)
+		}
+		cancel()
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-m.wake:
+		}
+	}
+}
+func (m *Manager) call(ctx context.Context, method, path string, body, out any) error {
+	data, e := json.Marshal(body)
+	if e != nil {
+		return e
+	}
+	req, e := http.NewRequestWithContext(ctx, method, m.url+path, bytes.NewReader(data))
+	if e != nil {
+		return e
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if m.key != "" {
+		req.Header.Set("Authorization", "Bearer "+m.key)
+	}
+	res, e := http.DefaultClient.Do(req)
+	if e != nil {
+		return e
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		var msg struct{ Code string }
+		json.NewDecoder(res.Body).Decode(&msg)
+		return fmt.Errorf("meili %s: %d %s", path, res.StatusCode, msg.Code)
+	}
+	return json.NewDecoder(res.Body).Decode(out)
+}
+func (m *Manager) task(ctx context.Context, method, path string, data any) error {
+	var ack struct{ TaskUID int }
+	if e := m.call(ctx, method, path, data, &ack); e != nil {
+		return e
+	}
+	for {
+		var task struct {
+			Status string
+			Error  struct{ Code string }
+		}
+		if e := m.call(ctx, "GET", fmt.Sprintf("/tasks/%d", ack.TaskUID), nil, &task); e != nil {
+			return e
+		}
+		switch task.Status {
+		case "succeeded":
+			return nil
+		case "failed", "canceled":
+			return fmt.Errorf("meili task %d: %s", ack.TaskUID, task.Error.Code)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(35 * time.Millisecond):
+		}
+	}
+}
+
+var settings = map[string]object{
+	"scenes": {
+		"searchableAttributes": strings.Fields("title performer_names performer_aliases studio_name parent_studio_name tags description"),
+		"filterableAttributes": strings.Fields("id tag_ids tags whisparr_tag_ids custom_ids performer_ids studio_id parent_studio_id release_year resolution_tier video_codec has_pictures duration_minutes"),
+		"sortableAttributes":   strings.Fields("release_date_unix added_at_unix duration_seconds title"),
+		"faceting":             object{"maxValuesPerFacet": 100000}, "pagination": object{"maxTotalHits": 1000000}},
+	"performers": {"searchableAttributes": []string{"name", "aliases"}, "filterableAttributes": []string{"id"}},
+}
+
+func (m *Manager) Revision(ctx context.Context) (int64, error) {
+	var v int64
+	e := m.db.QueryRowContext(ctx, "SELECT version FROM catalog_revision").Scan(&v)
+	return v, e
+}
+func (m *Manager) Sync(ctx context.Context, force bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v, e := m.Revision(ctx)
+	if e != nil {
+		return e
+	}
+	if !force && v == m.version {
+		return nil
+	}
+	// Do not let a canceled autocomplete request interrupt an accepted indexing task.
+	if !force && m.version != 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
+	}
+	full := force || m.version == 0
+	// An interrupted write has an unknown outcome. Rebuild on retry.
+	m.version = 0
+	next := map[string]map[int64][32]byte{}
+	swaps := []object{}
+	for _, name := range []string{"scenes", "performers"} {
+		target := name
+		if full {
+			target = name + "_rebuild"
+			for _, idx := range []string{name, target} {
+				if e = m.task(ctx, "PATCH", "/indexes/"+idx+"/settings", settings[name]); e != nil {
+					return e
+				}
+			}
+			if e = m.task(ctx, "DELETE", "/indexes/"+target+"/documents", nil); e != nil {
+				return e
+			}
+			swaps = append(swaps, object{"indexes": []string{name, target}})
+		}
+		sqlText := "SELECT id,row_to_json(d) FROM search_scenes d"
+		if name == "performers" {
+			sqlText = "SELECT id,json_build_object('id',id,'name',name,'aliases',aliases) FROM performers"
+		}
+		rows, e := m.db.QueryContext(ctx, sqlText)
+		if e != nil {
+			return e
+		}
+		defer rows.Close()
+		seen := map[int64][32]byte{}
+		next[name] = seen
+		batch := []json.RawMessage{}
+		flush := func() error {
+			if len(batch) == 0 {
+				return nil
+			}
+			err := m.task(ctx, "POST", "/indexes/"+target+"/documents?primaryKey=id", batch)
+			batch = nil
+			return err
+		}
+		for rows.Next() {
+			var id int64
+			var doc []byte
+			if e = rows.Scan(&id, &doc); e != nil {
+				return e
+			}
+			seen[id] = sha256.Sum256(doc)
+			if full || m.hashes[name][id] != seen[id] {
+				batch = append(batch, doc)
+			}
+			if len(batch) >= 500 {
+				if e = flush(); e != nil {
+					return e
+				}
+			}
+		}
+		if e = rows.Err(); e != nil {
+			return e
+		}
+		if e = flush(); e != nil {
+			return e
+		}
+		var deleted []int64
+		if !full {
+			for id := range m.hashes[name] {
+				if _, ok := seen[id]; !ok {
+					deleted = append(deleted, id)
+				}
+			}
+		}
+		if len(deleted) > 0 {
+			if e = m.task(ctx, "POST", "/indexes/"+name+"/documents/delete-batch", deleted); e != nil {
+				return e
+			}
+		}
+	}
+	if full {
+		if e = m.task(ctx, "POST", "/swap-indexes", swaps); e != nil {
+			return e
+		}
+	}
+	m.hashes = next
+	m.version = v
+	return nil
+}

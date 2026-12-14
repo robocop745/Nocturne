@@ -1,0 +1,328 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/go-chi/chi/v5"
+	"net/http"
+	"nocturne/internal/search"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+type obj = map[string]any
+type entity struct {
+	ID      int64    `json:"id"`
+	Name    string   `json:"name"`
+	Count   int      `json:"count"`
+	Image   string   `json:"image,omitempty"`
+	Source  string   `json:"source,omitempty"`
+	Parent  int64    `json:"parent_id,omitempty"`
+	Aliases []string `json:"aliases,omitempty"`
+	Gender  string   `json:"gender,omitempty"`
+}
+type catalog struct {
+	s   *server
+	k   signingKey
+	r   *http.Request
+	uid int64
+}
+
+func (c catalog) entities(kind string) ([]entity, error) {
+	q := map[string]string{
+		"performers": `SELECT p.id,p.name,count(*),p.image IS NOT NULL,'',0,p.aliases,coalesce(p.gender,'') FROM performers p JOIN scene_performers x ON x.performer_id=p.id WHERE visible_scene($1,x.scene_id) GROUP BY p.id`,
+		"studios":    `SELECT p.id,p.name,count(*),p.image IS NOT NULL,'',coalesce(p.parent_id,0),'[]','' FROM studios p JOIN studios sub ON sub.id=p.id OR sub.parent_id=p.id JOIN scenes s ON s.studio_id=sub.id WHERE visible_scene($1,s.id) GROUP BY p.id`,
+		"tags":       `SELECT t.id,t.name,count(*),false,t.source,0,'[]','' FROM tags t JOIN scene_tags x ON x.tag_id=t.id WHERE (t.owner_id IS NULL OR t.owner_id=$1) AND visible_scene($1,x.scene_id) GROUP BY t.id`,
+	}[kind]
+	rows, e := c.s.db.QueryContext(c.r.Context(), q+" ORDER BY 2,1", c.uid)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	list := []entity{}
+	for rows.Next() {
+		var v entity
+		var photo bool
+		var aliases []byte
+		if e = rows.Scan(&v.ID, &v.Name, &v.Count, &photo, &v.Source, &v.Parent, &aliases, &v.Gender); e != nil {
+			return nil, e
+		}
+		if e = json.Unmarshal(aliases, &v.Aliases); e != nil {
+			return nil, e
+		}
+		if photo {
+			v.Image = c.k.url(c.r, strings.TrimSuffix(kind, "s"), v.ID)
+		}
+		list = append(list, v)
+	}
+	return list, rows.Err()
+}
+func (c catalog) cards(kind string, id int64, ids []int64) ([]obj, error) {
+	suffix := map[string]string{
+		"recent":     " ORDER BY s.added_at DESC,s.id DESC LIMIT 20",
+		"resume":     " AND i.progress_seconds>0 ORDER BY i.updated_at DESC LIMIT 20",
+		"favorites":  " AND i.favorite ORDER BY i.updated_at DESC LIMIT 20",
+		"performers": " AND EXISTS(SELECT FROM scene_performers WHERE scene_id=s.id AND performer_id=$2) ORDER BY s.added_at DESC",
+		"studios":    " AND (st.id=$2 OR st.parent_id=$2) ORDER BY s.added_at DESC",
+		"hits":       " AND s.id IN (SELECT value::bigint FROM jsonb_array_elements_text($2::jsonb)) ORDER BY array_position(ARRAY(SELECT value::bigint FROM jsonb_array_elements_text($2::jsonb)),s.id)",
+	}[kind]
+	args := []any{c.uid}
+	if kind == "hits" {
+		if len(ids) == 0 {
+			return []obj{}, nil
+		}
+		data, _ := json.Marshal(ids)
+		args = append(args, string(data))
+	} else if id > 0 {
+		args = append(args, id)
+	}
+	rows, e := c.s.db.QueryContext(c.r.Context(), `SELECT s.id,s.poster IS NOT NULL,jsonb_strip_nulls(jsonb_build_object(
+ 'id',s.id,'title',s.title,'duration_seconds',coalesce(s.duration_seconds,0),'width',coalesce(s.width,0),'height',coalesce(s.height,0),
+ 'has_pictures',s.has_pictures,'picture_count',s.picture_count,'progress_seconds',coalesce(i.progress_seconds,0),'favorite',coalesce(i.favorite,false),'rating',i.rating,
+ 'studio',CASE WHEN st.id IS NOT NULL THEN jsonb_build_object('id',st.id,'name',st.name) END,
+ 'performers',coalesce((SELECT jsonb_agg(jsonb_build_object('id',p.id,'name',p.name) ORDER BY p.name) FROM performers p JOIN scene_performers sp ON sp.performer_id=p.id WHERE sp.scene_id=s.id),'[]')))
+ FROM scenes s LEFT JOIN studios st ON st.id=s.studio_id LEFT JOIN user_scene_interactions i ON i.scene_id=s.id AND i.user_id=$1 WHERE visible_scene($1,s.id)`+suffix, args...)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	cards := []obj{}
+	for rows.Next() {
+		var sid int64
+		var poster bool
+		var raw []byte
+		var item obj
+		if e = rows.Scan(&sid, &poster, &raw); e != nil {
+			return nil, e
+		}
+		if e = json.Unmarshal(raw, &item); e != nil {
+			return nil, e
+		}
+		item["id"] = sid
+		if poster {
+			item["poster"] = c.k.url(c.r, "poster", sid)
+		}
+		cards = append(cards, item)
+	}
+	return cards, rows.Err()
+}
+func (c catalog) home() (any, error) {
+	out := obj{}
+	for _, name := range []string{"resume", "recent", "favorites"} {
+		cards, e := c.cards(name, 0, nil)
+		if e != nil {
+			return nil, e
+		}
+		out[name] = cards
+	}
+	sets, e := c.s.sets(c.r, c.k, c.uid, 0)
+	out["sets"] = sets[:min(len(sets), 20)]
+	return out, e
+}
+func (c catalog) directory(kind string, id int64) (any, error) {
+	list, e := c.entities(kind)
+	if e != nil || id == 0 {
+		return list, e
+	}
+	var selected entity
+	children := []entity{}
+	for _, v := range list {
+		if v.ID == id {
+			selected = v
+		}
+		if v.Parent == id {
+			children = append(children, v)
+		}
+	}
+	if selected.ID == 0 {
+		return nil, nil
+	}
+	cards, e := c.cards(kind, id, nil)
+	if e != nil {
+		return nil, e
+	}
+	allowed := map[int64]bool{}
+	for _, card := range cards {
+		allowed[card["id"].(int64)] = true
+	}
+	sets, e := c.s.sets(c.r, c.k, c.uid, 0)
+	if e != nil {
+		return nil, e
+	}
+	filtered := []photoSet{}
+	for _, set := range sets {
+		if allowed[set.Scene] {
+			filtered = append(filtered, set)
+		}
+	}
+	meta := map[string]string{}
+	if selected.Gender != "" {
+		meta["Geschlecht"] = selected.Gender
+	}
+	return struct {
+		entity
+		Scenes   []obj             `json:"scenes"`
+		Sets     []photoSet        `json:"sets"`
+		Studios  []entity          `json:"studios"`
+		Metadata map[string]string `json:"metadata"`
+	}{selected, cards, filtered, children, meta}, nil
+}
+func (c catalog) find(suggest bool) (any, error) {
+	ctx := c.r.Context()
+	facets := map[string][]entity{}
+	fields := map[int64]string{}
+	for _, kind := range []string{"tags", "performers", "studios"} {
+		list, e := c.entities(kind)
+		if e != nil {
+			return nil, e
+		}
+		facets[kind] = list
+	}
+	for _, v := range facets["tags"] {
+		fields[v.ID] = map[string]string{"custom": "custom_ids", "stashdb": "tag_ids", "whisparr": "whisparr_tag_ids"}[v.Source]
+	}
+	f, e := search.Parse(c.r.URL.Query(), fields)
+	if e != nil {
+		return nil, e
+	}
+	rows, e := c.s.db.QueryContext(ctx, `SELECT s.id FROM scenes s LEFT JOIN user_scene_interactions i ON i.scene_id=s.id AND i.user_id=$1 WHERE visible_scene($1,s.id) AND (NOT $2 OR i.favorite) AND (NOT $3 OR coalesce(i.watch_count,0)=0)`, c.uid, f.Favorite, f.Unseen)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if e = rows.Scan(&id); e != nil {
+			return nil, e
+		}
+		ids = append(ids, id)
+	}
+	if e = rows.Err(); e != nil {
+		return nil, e
+	}
+	index := c.s.index
+	if e = index.Sync(ctx, false); e != nil {
+		return nil, e
+	}
+	res, e := index.Find(ctx, f, ids, false)
+	if e != nil {
+		return nil, e
+	}
+	var hits []int64
+	for _, hit := range res.Hits {
+		hits = append(hits, hit.ID)
+	}
+	cards, e := c.cards("hits", 0, hits)
+	if e != nil {
+		return nil, e
+	}
+	if suggest {
+		people := map[int64]entity{}
+		var scope []int64
+		for _, p := range facets["performers"] {
+			people[p.ID] = p
+			scope = append(scope, p.ID)
+		}
+		matches, e := index.Find(ctx, f, scope, true)
+		if e != nil {
+			return nil, e
+		}
+		performers, tags := []entity{}, []entity{}
+		for _, hit := range matches.Hits {
+			if p, ok := people[hit.ID]; ok {
+				performers = append(performers, p)
+			}
+		}
+		for _, v := range facets["tags"] {
+			if strings.Contains(strings.ToLower(v.Name), strings.ToLower(f.Q)) {
+				tags = append(tags, v)
+			}
+		}
+		return obj{"scenes": cards[:min(6, len(cards))], "performers": performers, "tags": tags[:min(8, len(tags))]}, nil
+	}
+	d := res.FacetDistribution
+	for kind, list := range facets {
+		for i, v := range list {
+			field := fields[v.ID]
+			switch kind {
+			case "performers":
+				field = "performer_ids"
+			case "studios":
+				field = "studio_id"
+			}
+			list[i].Count = d[field][fmt.Sprint(v.ID)]
+		}
+	}
+	subcounts := map[int64]int{}
+	for _, child := range facets["studios"] {
+		subcounts[child.Parent] += child.Count
+	}
+	for i, v := range facets["studios"] {
+		facets["studios"][i].Count += subcounts[v.ID]
+	}
+	for id, tier := range search.Tiers {
+		facets["resolutions"] = append(facets["resolutions"], entity{ID: id, Name: tier, Count: d["resolution_tier"][tier]})
+	}
+	sort.Slice(facets["resolutions"], func(i, j int) bool { return facets["resolutions"][i].ID > facets["resolutions"][j].ID })
+	return obj{"scenes": cards, "total": res.TotalHits, "facets": facets}, nil
+}
+func (s *server) catalogRoutes(router chi.Router, k signingKey) {
+	for _, route := range []string{"home", "search", "suggest", "tags", "performers", "performers/{id}", "studios", "studios/{id}"} {
+		router.Get("/api/"+route, func(w http.ResponseWriter, r *http.Request) {
+			u, e := s.current(r)
+			if e != nil {
+				w.WriteHeader(401)
+				return
+			}
+			c := catalog{s, k, r, u.ID}
+			var id int64
+			if raw := chi.URLParam(r, "id"); raw != "" {
+				id, e = strconv.ParseInt(raw, 10, 64)
+				if e != nil || id <= 0 {
+					w.WriteHeader(404)
+					return
+				}
+			}
+			for attempt := 0; attempt < 3; attempt++ {
+				rev, e := s.index.Revision(r.Context())
+				if e != nil {
+					break
+				}
+				var data any
+				switch route {
+				case "home":
+					data, e = c.home()
+				case "search", "suggest":
+					data, e = c.find(route == "suggest")
+				default:
+					data, e = c.directory(strings.Split(route, "/")[0], id)
+				}
+				if errors.Is(e, search.Invalid) {
+					w.WriteHeader(400)
+					return
+				}
+				if e != nil {
+					break
+				}
+				now, e := s.index.Revision(r.Context())
+				if e != nil {
+					break
+				}
+				if now != rev {
+					continue
+				}
+				if data == nil {
+					w.WriteHeader(404)
+					return
+				}
+				respond(w, 200, data)
+				return
+			}
+			w.WriteHeader(503)
+		})
+	}
+	s.writeRoutes(router)
+}

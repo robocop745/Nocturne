@@ -58,3 +58,9 @@ Die lokalen Ports 5432 und 7700 sind nur an Loopback gebunden. GET /api/health e
 Neue Installationen erhalten ENCRYPTION_KEY über init-env.mjs. Für bestehende Installationen einmalig einen eigenen 32-Byte-Schlüssel mit `openssl rand -hex 32` erzeugen und sicher als ENCRYPTION_KEY in deploy/.env hinterlegen. Vorhandene Schlüssel nicht ersetzen. Getrennt von der Datenbank sichern. Ohne den ursprünglichen Schlüssel lassen sich gespeicherte API-Keys nicht entschlüsseln.
 
 Das Backend braucht Leserechte für /media und Schreibrechte für /appdata/cache/images unter der gewählten PUID/PGID. Nach einem Update beide App-Container neu bauen. Instanz über die Admin-API anlegen, den nur einmal ausgegebenen Webhook-Token sicher speichern und den ersten Sync auslösen. In Whisparr einen JSON-Webhook für Import, Upgrade, Rename und Movie File Delete an die öffentliche Nocturne-Adresse mit Pfad /api/webhooks/whisparr und Header X-Webhook-Token einrichten. Die genauen JSON-Formate stehen in Abschnitt 8 der SPEC.md.
+
+## Suche und Integrationstest
+
+Compose übergibt MEILI_API_KEY ausschließlich an das Backend. Standardmäßig verwendet es den vorhandenen MEILI_MASTER_KEY. Für getrennte Unraid-Container MEILI_URL und MEILI_API_KEY im Backend setzen. Ein separater Schlüssel benötigt Lese-, Schreib-, Einstellungs-, Erstellungs-, Task-Lese- und Swap-Rechte für scenes, performers und deren _rebuild-Indizes. Die Suche wird beim Start aufgebaut. Für einen manuellen Neuaufbau mit Admin-Sitzung POST /api/admin/search/reindex senden.
+
+Für den vollständigen Integrationstest ab backend die Variablen TEST_DATABASE_URL, TEST_MEILI_URL und TEST_MEILI_KEY für wegwerfbare, isolierte Testdienste setzen und ./test-import.sh starten. Der Test migriert die Testdatenbank und ersetzt die Suchindizes. Keine produktiven Verbindungen verwenden. Ohne externe Testdienste überspringt go test die entsprechenden Integrationsfälle.

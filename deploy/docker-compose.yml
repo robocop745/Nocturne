@@ -41,6 +41,7 @@ services:
       PGID: ${PGID:-1000}
       DATABASE_URL: postgres://nocturne:${POSTGRES_PASSWORD}@postgres:5432/nocturne?sslmode=disable
       MEILI_URL: http://meilisearch:7700
+      MEILI_API_KEY: ${MEILI_API_KEY:-${MEILI_MASTER_KEY}}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
       ADMIN_USER: ${ADMIN_USER:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}

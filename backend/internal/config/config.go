@@ -9,13 +9,13 @@ import (
 )
 
 type Config struct {
-	Vault                                      *crypto.Vault
-	DSN, Search, Origin, Admin, Password, Addr string
-	Secure                                     bool
+	Vault                                                 *crypto.Vault
+	DSN, Search, SearchKey, Origin, Admin, Password, Addr string
+	Secure                                                bool
 }
 
 func Load() (Config, error) {
-	c := Config{DSN: os.Getenv("DATABASE_URL"), Search: strings.TrimRight(os.Getenv("MEILI_URL"), "/"), Origin: os.Getenv("PUBLIC_ORIGIN"), Admin: os.Getenv("ADMIN_USER"), Password: os.Getenv("ADMIN_PASSWORD"), Addr: os.Getenv("LISTEN_ADDR")}
+	c := Config{SearchKey: os.Getenv("MEILI_API_KEY"), DSN: os.Getenv("DATABASE_URL"), Search: strings.TrimRight(os.Getenv("MEILI_URL"), "/"), Origin: os.Getenv("PUBLIC_ORIGIN"), Admin: os.Getenv("ADMIN_USER"), Password: os.Getenv("ADMIN_PASSWORD"), Addr: os.Getenv("LISTEN_ADDR")}
 	if key := os.Getenv("ENCRYPTION_KEY"); key != "" {
 		var err error
 		c.Vault, err = crypto.New(key)

@@ -23,8 +23,8 @@ func main() {
 		log.Fatal(err)
 	}
 	defer pool.Close()
-	srv := http.Server{Addr: c.Addr, Handler: api.New(pool, c), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	srv := http.Server{Addr: c.Addr, Handler: api.New(ctx, pool, c), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	defer stop()
 	go func() {
 		log.Print("listening on ", c.Addr)

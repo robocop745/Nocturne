@@ -28,13 +28,14 @@ type job struct {
 	event              string
 }
 type Worker struct {
-	queue []job
-	DB    *sql.DB
-	Vault *crypto.Vault
-	Cache imaging.Cache
-	Root  string
-	mu    sync.Mutex
-	state Status
+	Changed func()
+	queue   []job
+	DB      *sql.DB
+	Vault   *crypto.Vault
+	Cache   imaging.Cache
+	Root    string
+	mu      sync.Mutex
+	state   Status
 }
 
 func (w *Worker) Instance(ctx context.Context, id int64) (Instance, error) {
@@ -103,6 +104,9 @@ func (w *Worker) run(ctx context.Context, instance, id, file int64, event string
 	}
 	if event == "MovieFileDelete" {
 		_, e = w.DB.ExecContext(ctx, "DELETE FROM scenes WHERE instance_id=$1 AND whisparr_id=$2 AND ($3::bigint=0 OR file_id=$3)", instance, id, file)
+		if e == nil && w.Changed != nil {
+			w.Changed()
+		}
 		return e
 	}
 	var movies []movie
@@ -157,6 +161,9 @@ func (w *Worker) run(ctx context.Context, instance, id, file int64, event string
 			return ctx.Err()
 		}
 		err := w.importMovie(ctx, i, m, refs)
+		if err == nil && w.Changed != nil {
+			w.Changed()
+		}
 		w.mu.Lock()
 		if err != nil {
 			w.state.Failed++

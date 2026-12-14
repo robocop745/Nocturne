@@ -45,10 +45,10 @@ func (k signingKey) url(r *http.Request, kind string, id int64) string {
 	return path + "?expires=" + expiry + "&sig=" + k.mac(r, path, expiry)
 }
 func (s *server) sets(r *http.Request, k signingKey, uid, id int64) ([]photoSet, error) {
-	rows, e := s.db.QueryContext(r.Context(), `SELECT ps.id,s.id,s.title,p.id,p.width,p.height,count(*) OVER(PARTITION BY ps.id)
+	rows, e := s.db.QueryContext(r.Context(), `SELECT set_id,scene_id,title,id,width,height,total FROM (SELECT ps.id AS set_id,s.id AS scene_id,s.title,p.id,p.width,p.height,ps.added_at,p.ordinal,count(*) OVER(PARTITION BY ps.id) AS total,row_number() OVER(PARTITION BY ps.id ORDER BY p.ordinal,p.id) AS pos
  FROM picture_sets ps JOIN scenes s ON s.id=ps.scene_id JOIN pictures p ON p.set_id=ps.id
  WHERE ($2::bigint=0 OR s.id=$2) AND visible_scene($1,s.id)
- ORDER BY ps.added_at DESC,ps.id,p.ordinal,p.id`, uid, id)
+  ) AS ranked WHERE $2<>0 OR pos=1 ORDER BY added_at DESC,set_id,ordinal,id`, uid, id)
 	if e != nil {
 		return nil, e
 	}
@@ -75,6 +75,7 @@ func (s *server) sets(r *http.Request, k signingKey, uid, id int64) ([]photoSet,
 }
 func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 	key := signingKey(rand.Text())
+	s.catalogRoutes(router, key)
 	router.Get("/api/photos", func(w http.ResponseWriter, r *http.Request) {
 		u, e := s.current(r)
 		if e != nil {
@@ -105,7 +106,7 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
  'id',s.id,'title',title,'duration_seconds',coalesce(duration_seconds,0),'width',coalesce(width,0),'height',coalesce(height,0),
  'video_codec',video_codec,'audio_codec',audio_codec,'release_date',release_date,'bitrate',bitrate,'fps',fps,'description',description,
  'studio',(SELECT jsonb_build_object('id',id,'name',name) FROM studios WHERE id=s.studio_id),
- 'has_pictures',has_pictures,'picture_count',picture_count,'can_tag',false,
+ 'has_pictures',has_pictures,'picture_count',picture_count,'can_tag',true,
  'favorite',coalesce(favorite,false),'progress_seconds',coalesce(progress_seconds,0),'rating',rating,
  'tags',coalesce((SELECT jsonb_agg(jsonb_build_object('id',t.id,'name',name,'source',source) ORDER BY name) FROM tags t JOIN scene_tags st ON t.id=st.tag_id WHERE st.scene_id=s.id AND (owner_id IS NULL OR owner_id=$1)),'[]'))),
  coalesce((SELECT jsonb_agg(jsonb_build_object('id',p.id,'name',name,'photo',image IS NOT NULL)) FROM performers p JOIN scene_performers sp ON p.id=sp.performer_id WHERE sp.scene_id=s.id),'[]'),poster IS NOT NULL,fanart IS NOT NULL
@@ -172,6 +173,8 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 			query = "SELECT p." + col + " FROM pictures p JOIN picture_sets ps ON ps.id=p.set_id WHERE p.id=$2 AND visible_scene($1,ps.scene_id)"
 		case "poster", "fanart":
 			query = "SELECT " + kind + " FROM scenes WHERE id=$2 AND visible_scene($1,id)"
+		case "studio":
+			query = "SELECT image FROM studios p WHERE p.id=$2 AND EXISTS(SELECT FROM scenes s JOIN studios st ON st.id=s.studio_id WHERE (st.id=p.id OR st.parent_id=p.id) AND visible_scene($1,s.id))"
 		case "performer":
 			query = "SELECT image FROM performers p JOIN scene_performers sp ON sp.performer_id=p.id WHERE p.id=$2 AND visible_scene($1,sp.scene_id) LIMIT 1"
 		default:

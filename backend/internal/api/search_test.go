@@ -1,0 +1,161 @@
+package api
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"github.com/go-chi/chi/v5"
+	"net/http"
+	"net/http/httptest"
+	"nocturne/internal/config"
+	"nocturne/internal/db"
+	"nocturne/internal/search"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestSearchIntegration(t *testing.T) {
+	ctx := t.Context()
+	dsn, url := os.Getenv("TEST_DATABASE_URL"), os.Getenv("TEST_MEILI_URL")
+	if dsn == "" || url == "" {
+		t.Skip("requires isolated database and Meilisearch")
+	}
+	pool, e := db.Open(config.Config{DSN: dsn, Admin: "admin", Password: rand.Text()})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer pool.Close()
+	key := func(q string, args ...any) int64 {
+		var id int64
+		if e := pool.QueryRow(q+" RETURNING id", args...).Scan(&id); e != nil {
+			t.Fatal(e)
+		}
+		return id
+	}
+	exec := func(q string, args ...any) {
+		if _, e := pool.Exec(q, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	instance := key("INSERT INTO whisparr_instances(url,api_key_encrypted) VALUES($1,$2)", rand.Text(), make([]byte, 40))
+	defer pool.Exec("DELETE FROM whisparr_instances WHERE id=$1", instance)
+	user := key("INSERT INTO users(username,password_hash,whitelist_enabled) VALUES($1,'!',true)", rand.Text())
+	defer pool.Exec("DELETE FROM users WHERE id=$1", user)
+	cookie, admin := rand.Text(), rand.Text()
+	exec("INSERT INTO sessions VALUES($1,$2,now()+interval '1 hour')", digest(cookie), user)
+	exec("INSERT INTO sessions SELECT $1,id,now()+interval '1 hour' FROM users WHERE role='admin' LIMIT 1", digest(admin))
+	defer pool.Exec("DELETE FROM sessions WHERE digest=$1", digest(admin))
+	tag := func(name string) int64 {
+		return key("INSERT INTO tags(name,source,external_id) VALUES($1,'stashdb',$2)", name, rand.Text())
+	}
+	a, b := tag("Arctic"), tag("Forbidden")
+	defer pool.Exec("DELETE FROM tags WHERE id IN ($1,$2)", a, b)
+	exec("INSERT INTO user_tag_rules VALUES($1,$2,'allow'),($1,$3,'deny')", user, a, b)
+	parent := key("INSERT INTO studios(name) VALUES('Parent')")
+	child := key("INSERT INTO studios(name,parent_id) VALUES('Child',$1)", parent)
+	defer pool.Exec("DELETE FROM studios WHERE id IN ($1,$2)", parent, child)
+	makeScene := func(n int, name string) (int64, int64) {
+		id := key(`INSERT INTO scenes(title,instance_id,whisparr_id,path,height,studio_id,release_date,duration_seconds,poster) VALUES($1,$2,$3,$1,2160,$4,'2024-01-01',120,'test.webp')`, name, instance, n, child)
+		p := key("INSERT INTO performers(name) VALUES($1)", name)
+		exec("INSERT INTO scene_performers VALUES($1,$2)", id, p)
+		exec("INSERT INTO scene_tags VALUES($1,$2)", id, a)
+		return id, p
+	}
+	sid, p := makeScene(1, "Aurora")
+	hidden, hp := makeScene(2, "Forbidden")
+	defer pool.Exec("DELETE FROM performers WHERE id IN ($1,$2)", p, hp)
+	exec("INSERT INTO scene_tags VALUES($1,$2)", hidden, b)
+	idx := search.New(pool, url, os.Getenv("TEST_MEILI_KEY"))
+	if e := idx.Sync(ctx, true); e != nil {
+		t.Fatal(e)
+	}
+	s := &server{db: pool, index: idx}
+	router := chi.NewRouter()
+	s.photoRoutes(router, nil)
+	call := func(path, body string, status int) string {
+		t.Helper()
+		method := "GET"
+		if body != "" {
+			method = "POST"
+		}
+		r := httptest.NewRequest(method, "/api/"+path, strings.NewReader(body))
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: cookie})
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+		if cookie != admin && strings.Contains(w.Body.String(), "Forbidden") {
+			t.Fatal("RBAC leak", path)
+		}
+		return w.Body.String()
+	}
+	check := func(query string, n int) {
+		t.Helper()
+		raw := call("search?"+query, "", 200)
+		var data struct {
+			Total  int
+			Scenes []obj
+			Facets map[string][]entity
+		}
+		if json.Unmarshal([]byte(raw), &data) != nil || data.Total != n || len(data.Scenes) != n {
+			t.Fatal(raw)
+		}
+		if n == 1 && (data.Facets["tags"][0].Count != 1 || data.Facets["resolutions"][0].Count != 1 || !strings.Contains(raw, "/api/media/poster/")) {
+			t.Fatal(raw)
+		}
+	}
+	check("q=Aurrora", 1)
+	check(fmt.Sprintf("tag=%d&performer=%d&studio=%d&height=2160&year=2024&min_duration=2&max_duration=2", a, p, parent), 1)
+	check(fmt.Sprintf("exclude_tags=%d", a), 0)
+	check(fmt.Sprintf("include_tags=%d,%d&tag_mode=OR&performers=%d,%d&performer_mode=OR", a, b, p, hp), 1)
+	check(fmt.Sprintf("tag=%d&tag=%d", a, b), 0)
+	check("favorite=1", 0)
+	check("has_pictures=true", 0)
+	check("resolution=720p", 0)
+	check("min_year=2025", 0)
+	check("max_duration=1", 0)
+	check(fmt.Sprintf("performer=%d&performer=%d", p, hp), 0)
+	if !strings.Contains(call("suggest?q=Aurrora", "", 200), "Aurora") {
+		t.Fatal("typo-tolerant autocomplete")
+	}
+	if !strings.Contains(call(fmt.Sprintf("studios/%d", parent), "", 200), "Child") {
+		t.Fatal("missing sub-studio")
+	}
+	for _, path := range []string{"home", "suggest?q=Forbid", "performers", "tags", "studios", "photos", fmt.Sprintf("studios/%d", parent), fmt.Sprintf("performers/%d", p)} {
+		call(path, "", 200)
+	}
+	call(fmt.Sprintf("scenes/%d", hidden), "", 404)
+	call(fmt.Sprintf("performers/%d", hp), "", 404)
+	call("admin/search/reindex", "{}", 403)
+	call("search?tag=1%20OR%202", "", 400)
+	scene := fmt.Sprintf("scenes/%d", sid)
+	call(scene+"/interaction", `{"favorite":true,"rating":4}`, 204)
+	call(scene+"/interaction", `{"progress_seconds":30}`, 204)
+	check("favorites_only=true&unseen=1", 1)
+	call(scene+"/interaction", `{"progress_seconds":120,"ended":true}`, 204)
+	check("unwatched_only=1", 0)
+	var private entity
+	if json.Unmarshal([]byte(call(scene+"/tags", `{"name":"Private"}`, 201)), &private) != nil {
+		t.Fatal("tag")
+	}
+	check(fmt.Sprintf("tag=%d", private.ID), 1)
+	restricted := cookie
+	cookie = admin
+	if strings.Contains(call("search", "", 200), "Private") {
+		t.Fatal("private tag leaked")
+	}
+	cookie = restricted
+	exec("DELETE FROM user_tag_rules WHERE user_id=$1 AND policy='allow'", user)
+	check("", 0)
+	call(scene, "", 404)
+	exec("DELETE FROM scenes WHERE id=$1", hidden)
+	if e := idx.Sync(ctx, false); e != nil {
+		t.Fatal(e)
+	}
+	result, e := idx.Find(ctx, search.Filters{Page: 1}, []int64{hidden}, false)
+	if e != nil || result.TotalHits != 0 {
+		t.Fatal("index delete failed", e)
+	}
+}

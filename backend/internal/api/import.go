@@ -27,7 +27,7 @@ func (s *server) current(r *http.Request) (user, error) {
 }
 func (s *server) registerImport(router chi.Router, vault *crypto.Vault) {
 
-	worker := &whisparr.Worker{DB: s.db, Vault: vault, Root: "/media", Cache: imaging.Cache("/appdata/cache/images")}
+	worker := &whisparr.Worker{Changed: s.index.Changed, DB: s.db, Vault: vault, Root: "/media", Cache: imaging.Cache("/appdata/cache/images")}
 	s.importRoutes(router, worker)
 	s.photoRoutes(router, worker)
 }
