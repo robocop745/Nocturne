@@ -3,7 +3,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
-RUN npm run build && npm prune --omit=dev
+RUN npm run build && chmod -R a+rX build && npm prune --omit=dev
 
 FROM node:24-alpine
 WORKDIR /app

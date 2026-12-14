@@ -1,1 +1,6 @@
-{"name":"Nocturne","short_name":"Nocturne","start_url":"/","display":"standalone","background_color":"#0c0c13","theme_color":"#0c0c13","icons":[{"src":"/moon.svg","sizes":"any","type":"image/svg+xml"}]}
+{
+ "id":"/","name":"Nocturne","short_name":"Nocturne","lang":"de","scope":"/","start_url":"/",
+ "display":"standalone","display_override":["fullscreen","standalone"],
+ "background_color":"#0d0e14","theme_color":"#0d0e14",
+ "icons":[{"src":"/icon-192.png","sizes":"192x192","type":"image/png"},{"src":"/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]
+}

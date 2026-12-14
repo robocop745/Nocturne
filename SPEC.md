@@ -51,5 +51,59 @@ Spätere Medien-URLs per HMAC-SHA256 über Methode, kanonischen Ressourcenbezeic
 - [ ] Phase 2 – Whisparr-v3-Import, Schlüsselverwaltung, inkrementeller Abgleich
 - [ ] Phase 3 – Suche, Facetten, RBAC, Administration und TOTP
 - [ ] Phase 4 – Player, Direct Play, HLS, NVENC und Trickplay
-- [ ] Phase 5 – Fotogalerie, govips, persönliche Interaktionen und Offline-Shell
+- [x] Phase 5 – Desktop- und Mobile-Frontend, Player, Fotogalerie und PWA gegen den unten definierten Vertrag
+- [ ] Integration – Medien-API, govips-Derivate und persistente Interaktionen mit dem Go-Backend verifizieren
 - [ ] Phase 6 – Lasttests, Sicherheitsprüfung, Wiederherstellung und Unraid-Release
+
+## 7. Phase 5 – Webclient und Schnittstellen
+
+### Stand und Grenzen
+
+Der geprüfte Go-Stand bietet GET /api/health, POST /api/auth/login, POST /api/auth/logout und GET /api/auth/me. Phasen 2–4 sind im Repository noch offen. Die folgenden Medienrouten sind der **vom Webclient erwartete Vertrag**. Bis zur serverseitigen Implementierung zeigt der Client bei fehlenden Listenrouten eine Meldung an. Es gibt keine Testdaten im Produktivbetrieb. Das Admin-Menü ist auf den Systemstatus beschränkt. Der Server bleibt für Sitzung, Objektberechtigungen, Facetten, persönliche Daten und Signaturen verantwortlich.
+
+### Navigation und Zustand
+
+- Die SvelteKit-Shell prüft die Sitzung vor dem Mounten der Medienseiten. Bei abgelaufener Sitzung wird die Ansicht geschlossen. Die einzige gespeicherte UI-Präferenz ist die kompakte Seitenleiste.
+- / zeigt vier horizontale Reihen. /library ist die kanonische Suchansicht, /library?favorite=1 die Favoritenansicht. Filteränderungen erzeugen History-Einträge. Laufende Texteingaben ersetzen nach 280 ms den aktuellen Eintrag. Neue Anfragen brechen überholte Suchen ab.
+- /performers und /studios bieten lokale Namensfilter und Sortierung. /performers/{id} und /studios/{id} zeigen die zugehörigen Medien. /photos öffnet die Set-Übersicht. /scenes/{id}?set=6 springt zur Galerie, ?t=75 startet bei Sekunde 75, soweit der Browser Autoplay erlaubt.
+- Die Web-App nutzt Same-Origin-Anfragen. Der SvelteKit-Proxy erlaubt nur definierte Pfade und Methoden. Er erhält Querystring, Cookie, Origin und Range-Header und reicht gestreamte Antworten mit Status 206 und Content-Range durch. Kein Browserzugriff auf Meilisearch oder Dateisystempfade.
+
+### Erwartete API
+
+Alle Pfade relativ zu /api. Die TypeScript-Typen in frontend/src/lib/catalog.ts definieren Feldnamen und optionale Werte. IDs sind positive, als JS-Zahl verlustfrei darstellbare Ganzzahlen. Listen ohne Treffer liefern leere Arrays. Für verweigerte Zugriffe 401 oder 403, für unbekannte Objekte 404 senden.
+
+| Methode und Pfad | Verhalten |
+|---|---|
+| GET home | Home mit resume nach letzter Aktivität, recent und sets nach Eingang absteigend sowie favorites |
+| GET suggest?q=… | Suggestions mit scenes, performers und tags, nur sichtbare Treffer |
+| GET search | Results mit scenes, total und facets. 36 Einträge pro Seite, page ab 1 |
+| GET performers, GET studios | Entity[] mit id, name, optionalem image und count |
+| GET performers/{id}, GET studios/{id} | Profile mit aliases, metadata, scenes, sets und ggf. studios für Unterstudios |
+| GET photos | PhotoSet[] mit Szenenbezug und Cover |
+| GET scenes/{id} | Detail mit Tags, can_tag, persönlichen Werten, Sets samt Bildern und optionaler Trickplay-VTT |
+| GET scenes/{id}/playback | Parameter quality (original, 1080, 720 oder 480) und offset_seconds. Antwort Stream mit mode, url und offset_seconds |
+| GET media/{pfad} | Signierte Medien, Playlists, Segmente, VTT, Sprites, WebP-Thumbnails und Originalbilder. Pfadsegmente aus Buchstaben, Ziffern, Bindestrich und Unterstrich mit optionaler Dateiendung. Signaturen im Querystring |
+| POST scenes/{id}/interaction | Ausschließlich übermittelte Felder ändern. JSON mit favorite (bool), rating (1–5 oder null) oder progress_seconds und ended (bool). Erfolg 204. Bei ended Fortschritt zurücksetzen und Zähler atomar erhöhen |
+| POST scenes/{id}/tags | JSON mit name (1–64 Zeichen). Rechte prüfen, privates Label für Sitzungskonto verknüpfen, Tag mit source custom zurückgeben |
+
+**Suchsemantik.** q enthält Text. tag und performer sind wiederholbare IDs mit tag_mode bzw. performer_mode (AND als Standard oder OR). exclude enthält wiederholbare Tag-IDs, von denen keine vorkommen darf. studio und height sind wiederholbare Werte mit OR innerhalb einer Dimension. pictures=1, unseen=1 und favorite=1 sind optionale Bedingungen. Gruppen werden per AND verknüpft. facets enthält tags, performers, studios und resolutions mit id, name und count. Bei Auflösungen ist id die Pixelhöhe. Auch gewählte Werte mit null Treffern müssen abwählbar bleiben. Die API muss personenbezogene Filter mit SQL abgleichen und darf keine gesperrten Facetten offenlegen. Die Felder für Höhe und Eingangsreihenfolge müssen bei der Umsetzung des Phase-3-Index ergänzt werden.
+
+**Medienzeit.** direct bezeichnet die Originaldatei, remux und transcode HLS. Die Antwort nennt den tatsächlichen absoluten Beginn des zurückgegebenen Streams. Bei vollständigen Dateien ist er null. Der Client setzt die lokale Zeit auf Ziel minus Beginn. Für einen Transcode fordert er nach jedem Seek einen neuen Stream mit absoluter Zielzeit an. Die Wiedergabe meldet alle zehn Sekunden, beim Pausieren und am Ende die absolute Position. Bei Qualitätswechsel bleiben Position und Wiedergabestatus erhalten. VTT-Cues nutzen absolute Zeiten und relativ zur VTT auflösbare signierte WebP-URLs mit #xywh=x,y,w,h. Alle Ressourcen liegen unter /api/media/. Für spätes Laden, Range-Zugriffe und lange Sitzungen ist die Gültigkeit der URLs serverseitig zu berücksichtigen.
+
+**Eingabe.** Leertaste oder K pausiert und startet. J/L oder Links/Rechts springen zehn Sekunden, M schaltet den Ton um und F öffnet Vollbild. Auf Touchscreens springen Doppeltipps links oder rechts. Eine Spreizgeste öffnet Vollbild, soweit der Browser dies zulässt. Die Lightbox unterstützt Wischen, Pfeiltasten, Zoom mit Verschieben, Diashow und Download.
+
+### PWA und Prüfung
+
+Die Installation benötigt HTTPS oder localhost. Android nutzt das Manifest, iOS das Apple-Touch-Icon und den Standalone-Modus. Der Service Worker speichert ausschließlich Build-Dateien und öffentliche statische Ressourcen. Offline-Navigation zeigt eine eigene Hinweisseite. API-Antworten, persönliche HTML-Seiten und Medien bleiben außerhalb des Caches.
+
+Ab frontend mit Node 24, Chromium und FFmpeg mit libx264 und WebP-Unterstützung:
+
+```sh
+npm ci
+npm run check
+npm run build
+npx playwright install chromium
+npm test
+```
+
+Alternativ CHROMIUM_PATH auf ein vorhandenes Chromium setzen und den Browser-Download auslassen. Playwright startet den Produktionsbuild und einen separaten Testserver auf Loopback-Ports 4186/4187. Der Server erzeugt ein synthetisches Testvideo per FFmpeg und simuliert API-Antworten einschließlich der Startzeit eines Transcodes. Diese Tests prüfen die Client-Integration. Die Abnahme mit echtem Meilisearch-Index, NVENC, Rechteprüfung und Safari auf iOS steht aus.

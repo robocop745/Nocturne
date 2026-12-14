@@ -1,0 +1,201 @@
+import { test, expect } from '@playwright/test';
+test('dashboard, autocomplete, URL filters and history', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByText('Weiterschauen')).toBeVisible();
+  await page.getByLabel('Suche', { exact: true }).fill('pol');
+  await page.locator('.suggest').getByText('Blau').click();
+  await expect(page).toHaveURL(/tag=2/);
+  await page.getByRole('button', { name: 'Blau eingeschlossen' }).click();
+  await expect(page).toHaveURL(/exclude=2/);
+  await expect(page.getByText('Keine passenden Szenen')).toBeVisible();
+  await page.getByRole('button', { name: 'Blau ausgeschlossen' }).click();
+  await expect(
+    page.getByRole('button', { name: 'Blau neutral' }),
+  ).toBeVisible();
+  await page.goBack();
+  await expect(
+    page.getByRole('button', { name: 'Blau ausgeschlossen' }),
+  ).toBeVisible();
+  await page
+    .getByRole('group', { name: 'Performer verknüpfen' })
+    .getByText('OR')
+    .click();
+  await expect(page).toHaveURL(/performer_mode=OR/);
+  await page.getByLabel('Suche', { exact: true }).fill('test');
+  await expect(page).toHaveURL(/q=test/);
+});
+test('resume, progress, trickplay, quality and transcode seek', async ({
+  page,
+}) => {
+  const saves = [];
+  page.on('request', (req) => {
+    if (req.url().endsWith('/interaction')) saves.push(req.postDataJSON());
+  });
+  await page.goto('/');
+  await page.locator('.rail').first().getByText('Polarlicht').click();
+  const video = page.locator('video');
+  await expect
+    .poll(() => video.evaluate((v) => v.currentTime))
+    .toBeGreaterThanOrEqual(5);
+  await expect.poll(() => video.evaluate((v) => v.paused)).toBe(false);
+  await page.keyboard.press('k');
+  await expect.poll(() => saves[0]?.progress_seconds).toBeGreaterThanOrEqual(5);
+  await page.getByLabel('Zeitposition').hover();
+  await expect(page.locator('.tip image')).toHaveAttribute(
+    'href',
+    /test.webp\?signature=test/,
+  );
+  const quality = page.getByLabel('Qualität');
+  await quality.selectOption('1080');
+  await expect(page.getByText('Remux', { exact: true })).toBeVisible();
+  await expect
+    .poll(() => video.evaluate((v) => v.readyState))
+    .toBeGreaterThan(0);
+  await quality.selectOption('720');
+  await expect(page.getByText('NVENC')).toBeVisible();
+  await expect(page.getByLabel('Zeitposition')).toBeEnabled();
+  await page.locator('h1').click();
+  const playback = page.waitForRequest((r) =>
+    r.url().includes('/playback?quality=720'),
+  );
+  await page.keyboard.press('l');
+  const req = await playback;
+  expect(
+    Number(new URL(req.url()).searchParams.get('offset_seconds')),
+  ).toBeGreaterThanOrEqual(15);
+});
+test('profile, gallery, keyboard and user actions', async ({ page }) => {
+  await page.goto('/performers');
+  await page.getByText('Robin').click();
+  await expect(page.getByText('Alias')).toBeVisible();
+  await page.getByText('Lichtstudie').click();
+  await page.getByLabel('Bild 1 öffnen').click();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByText('2 / 3')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByLabel('Eigener Tag').fill('Privat');
+  await page.getByLabel('Tag hinzufügen').click();
+  await expect(page.getByText('Privat')).toBeVisible();
+  await page.getByLabel('Favorit', { exact: true }).click();
+  await expect(page.getByLabel('Favorit', { exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.getByLabel('4 Sterne').click();
+  await expect(page.getByLabel('4 Sterne')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+});
+test('mobile drawer and safe layout', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/library');
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  await page.getByRole('button', { name: 'Blau neutral' }).click();
+  await page.getByText('Treffer anzeigen').click();
+  await expect(page).toHaveURL(/tag=2/);
+  await expect(page.locator('.bottom')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  );
+});
+test('proxy preserves signed range and rejects unrelated routes', async ({
+  request,
+}) => {
+  const res = await request.get('/api/media/test.mp4?signature=test', {
+    headers: { Range: 'bytes=0-63' },
+  });
+  expect(res.status()).toBe(206);
+  expect((await res.body()).length).toBe(64);
+  expect(res.headers()['content-range']).toMatch(/^bytes 0-63\//);
+  expect((await request.get('/api/internal')).status()).toBe(404);
+});
+test('service worker caches only UI assets and offers an offline fallback', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/');
+  await expect(page.getByText('Weiterschauen')).toBeVisible();
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await page.reload();
+  await expect(page.getByText('Weiterschauen')).toBeVisible();
+  const paths = await page.evaluate(async () => {
+    const keys = await caches.keys();
+    return (await (await caches.open(keys[0])).keys()).map(
+      (r) => new URL(r.url).pathname,
+    );
+  });
+  expect(paths).toContain('/icon-512.png');
+  expect(paths.some((path) => path.startsWith('/api/'))).toBe(false);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByText('Du bist offline')).toBeVisible();
+});
+test.describe('touch', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test('double tap skips and swipe advances photos', async ({ page }) => {
+    await page.goto('/scenes/3');
+    await expect(page.getByLabel('Zeitposition')).toBeEnabled();
+    const surface = page.locator('.surface');
+    await surface.tap({ position: { x: 278, y: 62 } });
+    await surface.tap({ position: { x: 278, y: 62 } });
+    await expect
+      .poll(() => page.locator('video').evaluate((v) => v.currentTime))
+      .toBeCloseTo(10);
+    await page.getByLabel('Bild 1 öffnen').tap();
+    const session = await page.context().newCDPSession(page);
+    const touch = (type, points) =>
+      session.send('Input.dispatchTouchEvent', { type, touchPoints: points });
+    await touch('touchStart', [{ x: 310, y: 400 }]);
+    await touch('touchMove', [{ x: 60, y: 400 }]);
+    await touch('touchEnd', []);
+    await expect(page.getByText('2 / 3')).toBeVisible();
+    await touch('touchStart', [
+      { x: 135, y: 400 },
+      { x: 235, y: 400 },
+    ]);
+    await touch('touchMove', [
+      { x: 85, y: 400 },
+      { x: 285, y: 400 },
+    ]);
+    await touch('touchEnd', []);
+    await expect(page.locator('.canvas img')).toHaveCSS(
+      'transform',
+      /matrix\(2,/,
+    );
+  });
+});
+test('actual slider position is used when restarting a transcode', async ({
+  page,
+}) => {
+  await page.goto('/scenes/3');
+  await expect(page.getByLabel('Zeitposition')).toBeEnabled();
+  await page.getByLabel('Qualität').selectOption('480');
+  await expect(page.getByText('NVENC')).toBeVisible();
+  const slider = page.getByLabel('Zeitposition');
+  await expect(slider).toBeEnabled();
+  const playback = page.waitForRequest(
+    (r) => r.url().includes('/playback?quality=480'),
+    { timeout: 4000 },
+  );
+  await slider.click();
+  const url = new URL((await playback).url());
+  expect(Number(url.searchParams.get('offset_seconds'))).toBeCloseTo(16, 0);
+});
+test('expired session, login, account roles and unavailable catalogue', async ({
+  page,
+}) => {
+  await page.route('**/api/auth/me', (r) => r.fulfill({ status: 401 }));
+  await page.route('**/api/auth/login', (r) =>
+    r.fulfill({ json: { role: 'user', username: 'test' } }),
+  );
+  await page.route('**/api/home', (r) => r.fulfill({ status: 501 }));
+  await page.goto('/');
+  await page.getByLabel('Benutzername').fill('test');
+  await page.getByLabel('Passwort', { exact: true }).fill('test');
+  await page.getByRole('button', { name: 'Anmelden' }).click();
+  await expect(page.getByText(/Medien-API/)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Admin' })).toHaveCount(0);
+});

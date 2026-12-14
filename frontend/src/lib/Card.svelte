@@ -1,0 +1,67 @@
+<script lang="ts">
+  import Camera from '@lucide/svelte/icons/camera';
+  import Play from '@lucide/svelte/icons/play';
+  import Film from '@lucide/svelte/icons/film';
+  import Heart from '@lucide/svelte/icons/heart';
+  import { time, resolution, type Scene, type PhotoSet } from './catalog';
+  let { item, resume = false }: { item: Scene | PhotoSet; resume?: boolean } =
+    $props();
+  let scene = $derived('scene_id' in item ? null : item);
+  let href = $derived(
+    'scene_id' in item
+      ? '/scenes/' + item.scene_id + '?set=' + item.id
+      : '/scenes/' + item.id + (resume ? '?t=' + item.progress_seconds : ''),
+  );
+</script>
+
+<article class="card">
+  <a {href} class="block">
+    <div class="poster">
+      {#if scene?.poster || 'cover' in item}
+        <img
+          loading="lazy"
+          src={'cover' in item ? item.cover : scene?.poster}
+          alt=""
+        />
+      {:else}<Film size={34} />{/if}
+      <div class="marks">
+        {#if scene?.height}<span>{resolution(scene.height)}</span>{/if}
+        {#if scene?.has_pictures || 'count' in item}<span>
+            <Camera size={13} />{'count' in item
+              ? item.count
+              : scene?.picture_count}
+          </span>{/if}
+        {#if scene?.favorite}<Heart
+            size={16}
+            fill="#fc88af"
+            color="#fc88af"
+          />{/if}
+      </div>
+      {#if scene}
+        <span class="duration">{time(scene.duration_seconds)}</span>
+        <div class="play"><Play size={22} fill="currentColor" /></div>
+        {#if scene.progress_seconds > 0 && scene.duration_seconds > 0}<div
+            class="progress"
+          >
+            <div
+              style:width={Math.min(
+                100,
+                (100 * scene.progress_seconds) / scene.duration_seconds,
+              ) + '%'}
+            ></div>
+          </div>{/if}
+      {/if}
+    </div>
+    <h3 title={item.title}>{item.title}</h3>
+  </a>
+  {#if scene?.studio}<a class="muted text-sm" href="/studios/{scene.studio.id}">
+      {scene.studio.name}
+    </a>{/if}
+  {#if scene?.performers.length}
+    <div class="pills">
+      {#each scene.performers as p}<a href="/performers/{p.id}">
+          {p.name}
+        </a>{/each}
+    </div>
+  {/if}
+</article>

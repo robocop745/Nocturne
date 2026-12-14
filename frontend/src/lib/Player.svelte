@@ -1,0 +1,588 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import Play from '@lucide/svelte/icons/play';
+  import Pause from '@lucide/svelte/icons/pause';
+  import Volume2 from '@lucide/svelte/icons/volume-2';
+  import VolumeX from '@lucide/svelte/icons/volume-x';
+  import Maximize from '@lucide/svelte/icons/maximize';
+  import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
+  import RotateCw from '@lucide/svelte/icons/rotate-cw';
+  import LoaderCircle from '@lucide/svelte/icons/loader-circle';
+  import type Hls from 'hls.js';
+  import { api, post, time, type Stream, type Detail } from './catalog';
+  import { cues, type Cue } from './trickplay';
+  let { scene, start }: { scene: Detail; start: number } = $props();
+  let video: HTMLVideoElement, frame: HTMLDivElement;
+  let engine: Hls | undefined, request: AbortController | undefined;
+  let quality = $state('original'),
+    mode = $state<Stream['mode']>(),
+    offset = 0;
+  let current = $state(0),
+    duration = $state(0),
+    playing = $state(false),
+    muted = $state(false),
+    loading = $state(true),
+    failure = $state(''),
+    saveError = $state('');
+  let preview = $state<number | null>(null),
+    dragging = $state(false),
+    sprites = $state<Cue[]>([]);
+  let cue = $derived(
+    preview === null
+      ? undefined
+      : sprites.find((c) => c.start <= preview! && c.end > preview!),
+  );
+  let feedback = $state(0),
+    lastTap = 0,
+    lastSide = 0,
+    pinch = 0;
+  let tapTimer: ReturnType<typeof setTimeout>,
+    feedbackTimer: ReturnType<typeof setTimeout>;
+  let hidden = $state(false),
+    hideTimer: ReturnType<typeof setTimeout>;
+  let finished = false,
+    hasPlayed = false;
+  let pending = Promise.resolve();
+  function save(ended = false) {
+    if (!hasPlayed || finished || !Number.isFinite(current)) return;
+    finished = ended;
+    const body = { progress_seconds: ended ? duration : current, ended };
+    const path = 'scenes/' + scene.id + '/interaction';
+    pending = pending
+      .then(() => post(path, body, true))
+      .then(() => {
+        saveError = '';
+      })
+      .catch(() => {
+        saveError = 'Fortschritt konnte nicht gespeichert werden.';
+      });
+  }
+  function wake() {
+    hidden = false;
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      if (playing && !dragging) hidden = true;
+    }, 3200);
+  }
+  function toggle() {
+    if (loading) return;
+    if (!video.paused) {
+      video.pause();
+      return;
+    }
+    if (finished) {
+      void load(0, true);
+      return;
+    }
+    video.play().catch(() => {
+      playing = false;
+    });
+  }
+  function position(value: number) {
+    return Math.max(0, Math.min(value, duration));
+  }
+  async function load(at: number, autoplay: boolean) {
+    request?.abort();
+    const controller = (request = new AbortController());
+    const { signal } = controller;
+    loading = true;
+    failure = '';
+    finished = false;
+    current = at;
+    engine?.destroy();
+    engine = undefined;
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+    try {
+      const stream = await api<Stream>(
+        'scenes/' +
+          scene.id +
+          '/playback?quality=' +
+          quality +
+          '&offset_seconds=' +
+          at.toFixed(3),
+        { signal },
+      );
+      if (signal.aborted) return;
+      offset = stream.offset_seconds;
+      mode = stream.mode;
+      const url = new URL(stream.url, location.origin);
+      if (
+        url.origin !== location.origin ||
+        !url.pathname.startsWith('/api/media/')
+      )
+        throw new Error('Ungültige Medienadresse.');
+      video.addEventListener(
+        'loadedmetadata',
+        () => {
+          if (!duration && Number.isFinite(video.duration))
+            duration = video.duration + offset;
+          video.currentTime = Math.max(0, at - offset);
+          loading = false;
+          if (autoplay)
+            void video.play().catch(() => {
+              playing = false;
+            });
+        },
+        { once: true, signal },
+      );
+      if (
+        mode === 'direct' ||
+        video.canPlayType('application/vnd.apple.mpegurl')
+      ) {
+        video.src = url.href;
+      } else {
+        const { default: Hls } = await import('hls.js');
+        if (signal.aborted) return;
+        if (!Hls.isSupported())
+          throw new Error('HLS wird von diesem Browser nicht unterstützt.');
+        engine = new Hls();
+        engine.on(Hls.Events.ERROR, (_, data) => {
+          if (data.fatal && !signal.aborted) {
+            failure = 'Stream unterbrochen.';
+            loading = false;
+          }
+        });
+        engine.loadSource(url.href);
+        engine.attachMedia(video);
+      }
+    } catch (e) {
+      if (!signal.aborted) {
+        loading = false;
+        failure = (e as Error).message;
+      }
+    }
+  }
+  function seek(value: number) {
+    const next = position(value);
+    if (mode === 'transcode' || next < offset || finished)
+      void load(next, playing);
+    else {
+      video.currentTime = next - offset;
+      current = next;
+    }
+  }
+  function skip(by: number) {
+    if (loading) return;
+    seek(current + by);
+    feedback = by;
+    clearTimeout(feedbackTimer);
+    feedbackTimer = setTimeout(() => (feedback = 0), 500);
+  }
+  async function fullscreen() {
+    const native = video as HTMLVideoElement & {
+      webkitEnterFullscreen?: () => void;
+    };
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else if (frame.requestFullscreen) await frame.requestFullscreen();
+    else native.webkitEnterFullscreen?.();
+  }
+  function shortcut(e: KeyboardEvent) {
+    if (
+      e.metaKey ||
+      e.ctrlKey ||
+      e.altKey ||
+      document.querySelector('dialog[open]') ||
+      (e.target as HTMLElement)?.closest(
+        'input,textarea,select,[contenteditable]',
+      )
+    )
+      return;
+    if (e.key === ' ' && (e.target as HTMLElement)?.closest('button')) return;
+    switch (e.key.toLowerCase()) {
+      case ' ':
+      case 'k':
+        toggle();
+        break;
+      case 'j':
+      case 'arrowleft':
+        skip(-10);
+        break;
+      case 'l':
+      case 'arrowright':
+        skip(10);
+        break;
+      case 'm':
+        muted = !muted;
+        break;
+      case 'f':
+        void fullscreen();
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+    wake();
+  }
+  function touchStart(e: TouchEvent) {
+    if (e.touches.length === 2) {
+      clearTimeout(tapTimer);
+      const [a, b] = e.touches;
+      pinch = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    }
+  }
+  function touchEnd(e: TouchEvent) {
+    if (pinch) {
+      if (e.touches.length === 1) {
+        const a = e.changedTouches[0],
+          b = e.touches[0],
+          ratio =
+            Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / pinch;
+        if (
+          (ratio > 1.2 && !document.fullscreenElement) ||
+          (ratio < 0.8 && document.fullscreenElement)
+        )
+          void fullscreen();
+      }
+      if (!e.touches.length) pinch = 0;
+      return;
+    }
+    const rect = video.getBoundingClientRect();
+    const side =
+      e.changedTouches[0].clientX < rect.left + rect.width / 2 ? -1 : 1;
+    const now = Date.now();
+    clearTimeout(tapTimer);
+    if (now - lastTap < 310 && side === lastSide) {
+      skip(10 * side);
+      lastTap = 0;
+    } else {
+      lastTap = now;
+      lastSide = side;
+      tapTimer = setTimeout(() => {
+        if (hidden) wake();
+        else toggle();
+      }, 320);
+    }
+  }
+  function scrub(e: PointerEvent) {
+    const rect = (e.currentTarget as HTMLInputElement).getBoundingClientRect();
+    preview = position(((e.clientX - rect.left) / rect.width) * duration);
+  }
+  onMount(() => {
+    duration = scene.duration_seconds || 0;
+    void load(position(start), start > 0);
+    const controller = new AbortController();
+    if (scene.trickplay) {
+      fetch(scene.trickplay, { signal: controller.signal })
+        .then(async (res) => {
+          if (res.ok) sprites = cues(await res.text(), res.url);
+        })
+        .catch(() => {});
+    }
+    const timer = setInterval(() => {
+      if (playing && !loading) save();
+    }, 10000);
+    return () => {
+      save();
+      request?.abort();
+      controller.abort();
+      clearInterval(timer);
+      clearTimeout(hideTimer);
+      clearTimeout(feedbackTimer);
+      clearTimeout(tapTimer);
+      engine?.destroy();
+    };
+  });
+</script>
+
+<svelte:window onkeydown={shortcut} onpagehide={() => save()} />
+<div
+  class="player"
+  bind:this={frame}
+  onpointermove={wake}
+  role="group"
+  aria-label="Videoplayer"
+>
+  <!-- svelte-ignore a11y_media_has_caption (Only source media is available) -->
+  <video
+    bind:this={video}
+    poster={scene.poster}
+    playsinline
+    bind:muted
+    onplay={() => {
+      playing = true;
+      hasPlayed = true;
+      finished = false;
+      wake();
+    }}
+    onpause={() => {
+      playing = false;
+      hidden = false;
+      if (!loading && !video.ended) {
+        current = position(offset + video.currentTime);
+        save();
+      }
+    }}
+    onended={() => {
+      current = duration;
+      save(true);
+    }}
+    onerror={() => {
+      if (video.hasAttribute('src')) {
+        failure = 'Video kann nicht geladen werden.';
+        loading = false;
+      }
+    }}
+    ontimeupdate={() => {
+      if (!loading && !dragging && !finished)
+        current = position(offset + video.currentTime);
+    }}
+  ></video>
+  <button
+    class="surface"
+    aria-label="Wiedergabe umschalten"
+    onclick={(e) => {
+      if (!lastTap || Date.now() - lastTap > 500) toggle();
+    }}
+    ontouchstart={touchStart}
+    ontouchend={(e) => {
+      e.preventDefault();
+      touchEnd(e);
+    }}
+  >
+    {#if feedback}<span class="ripple" class:right={feedback > 0}>
+        {feedback > 0 ? '+' : ''}{feedback} s
+      </span>
+    {:else if loading}<LoaderCircle class="animate-spin" size={40} />
+    {:else if !playing && !failure}<span class="bigplay">
+        <Play fill="currentColor" />
+      </span>{/if}
+  </button>
+  {#if failure}<div class="failure">
+      <p>{failure}</p>
+      <button class="soft" onclick={() => load(current, true)}>
+        Erneut versuchen
+      </button>
+    </div>{/if}
+  <div class="controls" class:quiet={hidden} onfocusin={wake}>
+    <div class="timeline">
+      {#if preview !== null}
+        <div
+          class="tip"
+          style:left={'clamp(76px,' +
+            (100 * preview) / (duration || 1) +
+            '%,100% - 76px)'}
+        >
+          {#if cue}<svg
+              width="144"
+              viewBox={[cue.x, cue.y, cue.width, cue.height].join(' ')}
+            >
+              <image href={cue.image} width="auto" height="auto" />
+            </svg>{/if}
+          {time(preview)}
+        </div>
+      {/if}
+      <input
+        type="range"
+        min="0"
+        max={duration}
+        step="0.1"
+        disabled={loading}
+        aria-label="Zeitposition"
+        value={dragging ? (preview ?? current) : current}
+        onpointerdown={(e) => {
+          e.preventDefault();
+          dragging = true;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          scrub(e);
+        }}
+        onpointermove={scrub}
+        onpointerleave={() => {
+          if (!dragging) preview = null;
+        }}
+        onpointerup={(e) => {
+          if (dragging) {
+            scrub(e);
+            seek(preview ?? current);
+          }
+          dragging = false;
+          preview = null;
+        }}
+        onpointercancel={() => {
+          dragging = false;
+          preview = null;
+        }}
+        oninput={(e) => {
+          if (!dragging) seek(Number(e.currentTarget.value));
+        }}
+      />
+    </div>
+    <div class="flex items-center gap-1">
+      <button aria-label={playing ? 'Pause' : 'Abspielen'} onclick={toggle}>
+        {#if playing}<Pause />{:else}<Play />{/if}
+      </button>
+      <button
+        class="wide"
+        aria-label="10 Sekunden zurück"
+        onclick={() => skip(-10)}
+      >
+        <RotateCcw />
+      </button>
+      <button
+        class="wide"
+        aria-label="10 Sekunden vor"
+        onclick={() => skip(10)}
+      >
+        <RotateCw />
+      </button>
+      <button aria-label="Ton umschalten" onclick={() => (muted = !muted)}>
+        {#if muted}<VolumeX />{:else}<Volume2 />{/if}
+      </button>
+      <span class="tabular-nums">{time(current)} / {time(duration)}</span>
+      <span class="ml-auto wide">
+        {mode === 'direct'
+          ? 'Direct Play'
+          : mode === 'transcode'
+            ? 'NVENC'
+            : mode === 'remux'
+              ? 'Remux'
+              : ''}
+      </span>
+      <select
+        aria-label="Qualität"
+        value={quality}
+        onchange={(e) => {
+          quality = e.currentTarget.value;
+          load(current, playing);
+        }}
+      >
+        <option value="original">
+          Original
+        </option>{#each [1080, 720, 480] as q}<option value={q}>
+            {q}p
+          </option>{/each}
+      </select>
+      <button aria-label="Vollbild" onclick={fullscreen}><Maximize /></button>
+    </div>
+  </div>
+</div>
+{#if saveError}<p role="alert">{saveError}</p>{/if}
+
+<style>
+  .player {
+    position: relative;
+    background: black;
+    border-radius: 16px;
+    overflow: hidden;
+    aspect-ratio: 16/9;
+    max-height: 76svh;
+    margin: auto;
+    color: white;
+  }
+  .player:fullscreen {
+    max-height: none;
+    border-radius: 0;
+  }
+  video,
+  .surface,
+  .failure {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .surface,
+  .failure,
+  .bigplay,
+  .ripple {
+    display: grid;
+    place-items: center;
+    touch-action: none;
+  }
+  .failure {
+    align-content: center;
+    gap: 12px;
+    background: #000b;
+    z-index: 2;
+  }
+  .bigplay,
+  .ripple {
+    padding: 18px;
+    border-radius: 100%;
+    background: #0009;
+    backdrop-filter: blur(8px);
+  }
+  .ripple {
+    position: absolute;
+    left: 16%;
+    animation: pulse 0.5s ease-out;
+  }
+  .ripple.right {
+    left: auto;
+    right: 16%;
+  }
+  @keyframes pulse {
+    to {
+      transform: scale(1.35);
+      opacity: 0;
+    }
+  }
+  .controls {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: linear-gradient(transparent, #000d);
+    padding: 30px 16px 8px;
+    font-size: 13px;
+    transition: opacity 0.2s;
+  }
+  .quiet {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .controls button {
+    padding: 9px;
+  }
+  .controls select {
+    margin-left: 10px;
+    font-size: 13px;
+    padding: 7px;
+    background: #24242e;
+  }
+  .timeline {
+    position: relative;
+  }
+  input {
+    width: 100%;
+    accent-color: var(--violet);
+    display: block;
+    height: 24px;
+    touch-action: none;
+  }
+  .tip {
+    position: absolute;
+    bottom: 28px;
+    transform: translateX(-50%);
+    background: #121219;
+    padding: 4px 7px;
+    border-radius: 8px;
+    pointer-events: none;
+    text-align: center;
+  }
+  svg {
+    overflow: hidden;
+  }
+  @media (max-width: 640px) {
+    .wide {
+      display: none;
+    }
+    .controls {
+      padding: 6px;
+      font-size: 11px;
+    }
+    .controls select {
+      margin-left: auto;
+      font-size: 11px;
+      padding: 6px;
+    }
+    .controls button {
+      padding: 6px;
+    }
+    .bigplay {
+      padding: 12px;
+    }
+  }
+</style>

@@ -1,0 +1,192 @@
+<script lang="ts">
+  import { page } from '$app/state';
+  import { goto } from '$app/navigation';
+  import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
+  import X from '@lucide/svelte/icons/x';
+  import Plus from '@lucide/svelte/icons/plus';
+  import Minus from '@lucide/svelte/icons/minus';
+  import Check from '@lucide/svelte/icons/check';
+  import Camera from '@lucide/svelte/icons/camera';
+  import EyeOff from '@lucide/svelte/icons/eye-off';
+  import Heart from '@lucide/svelte/icons/heart';
+  import Card from '$lib/Card.svelte';
+  import Status from '$lib/Status.svelte';
+  import { resource } from '$lib/resource.svelte';
+  import type { Results } from '$lib/catalog';
+  const groups = [
+    { field: 'tags', key: 'tag', title: 'Tags' },
+    { field: 'performers', key: 'performer', title: 'Performer' },
+    { field: 'studios', key: 'studio', title: 'Studios' },
+    { field: 'resolutions', key: 'height', title: 'Auflösung' },
+  ] as const;
+  const quick = [
+    { key: 'pictures', name: 'Nur mit Foto-Set', icon: Camera },
+    { key: 'unseen', name: 'Ungesehen', icon: EyeOff },
+    { key: 'favorite', name: 'Favoriten', icon: Heart },
+  ];
+  let drawer: HTMLDialogElement;
+  let params = $derived(page.url.searchParams);
+  let number = $derived(Math.max(1, Number(params.get('page')) || 1));
+  const result = resource<Results>(() => 'search?' + params.toString());
+  let active = $derived(
+    Array.from(params.keys()).filter(
+      (k) => !['page', 'q', 'tag_mode', 'performer_mode'].includes(k),
+    ).length,
+  );
+  function change(update: (p: URLSearchParams) => void) {
+    const next = new URL(page.url);
+    next.searchParams.delete('page');
+    update(next.searchParams);
+    goto(next, { noScroll: true, keepFocus: true });
+  }
+  function selected(key: string, id: string) {
+    return params.getAll(key).includes(id)
+      ? 1
+      : key === 'tag' && params.getAll('exclude').includes(id)
+        ? -1
+        : 0;
+  }
+  function toggle(key: string, id: string) {
+    const state = selected(key, id);
+    change((p) => {
+      if (state === 1) {
+        p.delete(key, id);
+        if (key === 'tag') p.append('exclude', id);
+      } else if (state === -1) p.delete('exclude', id);
+      else p.append(key, id);
+    });
+  }
+  function reset() {
+    change((p) => {
+      for (const key of [...p.keys()]) if (key !== 'q') p.delete(key);
+    });
+  }
+  function jump(n: number) {
+    const url = new URL(page.url);
+    url.searchParams.set('page', String(n));
+    goto(url);
+  }
+</script>
+
+{#snippet filters()}
+  <div class="row">
+    <strong>Filter {active || ''}</strong><button
+      class="accent text-sm"
+      onclick={reset}
+    >
+      Zurücksetzen
+    </button>
+  </div>
+  {#each groups as group}
+    {@const mode = group.key + '_mode'}
+    <section class="facet">
+      <div class="row">
+        <strong>{group.title}</strong>
+        {#if group.key === 'tag' || group.key === 'performer'}
+          <div
+            class="segmented"
+            role="group"
+            aria-label={group.title + ' verknüpfen'}
+          >
+            {#each ['AND', 'OR'] as value}<button
+                aria-pressed={(params.get(mode) ?? 'AND') === value}
+                onclick={() => change((p) => p.set(mode, value))}
+              >
+                {value}
+              </button>{/each}
+          </div>
+        {/if}
+      </div>
+      {#if group.key === 'tag'}<p class="muted text-xs my-2">
+          + Einschließen · − Ausschließen · Neutral
+        </p>{/if}
+      <div class="options">
+        {#each result.data?.facets[group.field] ?? [] as option}
+          {@const id = String(option.id)}
+          {@const state = selected(group.key, id)}
+          <button
+            class:yes={state === 1}
+            class:no={state === -1}
+            aria-label={option.name +
+              ' ' +
+              (state === 1
+                ? 'eingeschlossen'
+                : state === -1
+                  ? 'ausgeschlossen'
+                  : 'neutral')}
+            onclick={() => toggle(group.key, id)}
+          >
+            <span class="box">
+              {#if state === 1}{#if group.key === 'tag'}<Plus
+                    size={14}
+                  />{:else}<Check size={14} />{/if}{:else if state === -1}<Minus
+                  size={14}
+                />{/if}
+            </span>
+            {option.name}<small>{option.count ?? 0}</small>
+          </button>
+        {/each}
+      </div>
+    </section>
+  {/each}
+{/snippet}
+<div class="row mb-5">
+  <h1 class="!mb-0">{params.has('favorite') ? 'Favoriten' : 'Bibliothek'}</h1>
+  <button class="soft filter-launch" onclick={() => drawer.showModal()}>
+    <SlidersHorizontal size={17} />Filter {active || ''}
+  </button>
+</div>
+<div class="flex flex-wrap gap-2 mb-6">
+  {#each quick as q}
+    <button
+      class="soft"
+      aria-pressed={params.has(q.key)}
+      onclick={() =>
+        change((p) => (p.has(q.key) ? p.delete(q.key) : p.set(q.key, '1')))}
+    >
+      <q.icon size={16} />{q.name}
+    </button>
+  {/each}
+</div>
+<div class="results">
+  <div class="panel filter-panel">{@render filters()}</div>
+  <div class="min-w-0" aria-busy={result.loading}>
+    {#if result.data}
+      <p class="muted mb-4" aria-live="polite">
+        {result.data.total} Treffer {params.get('q')
+          ? 'für „' + params.get('q') + '“'
+          : ''}
+      </p>
+      <div class="cards" class:opacity-60={result.loading}>
+        {#each result.data.scenes as item}<Card {item} />{/each}
+      </div>
+      {#if !result.data.scenes.length}<div class="empty">
+          Keine passenden Szenen<button class="soft" onclick={reset}>
+            Filter löschen
+          </button>
+        </div>{/if}
+      <div class="flex justify-center gap-3 mt-6">
+        {#if number > 1}<button class="soft" onclick={() => jump(number - 1)}>
+            Zurück
+          </button>{/if}
+        {#if number * 36 < result.data.total}<button
+            class="soft"
+            onclick={() => jump(number + 1)}
+          >
+            Weiter
+          </button>{/if}
+      </div>
+    {:else}<Status source={result} />{/if}
+  </div>
+</div>
+<dialog class="drawer" bind:this={drawer}>
+  <div class="flex justify-end">
+    <button class="icon" aria-label="Schließen" onclick={() => drawer.close()}>
+      <X />
+    </button>
+  </div>
+  {@render filters()}
+  <button class="primary sticky bottom-0 w-full" onclick={() => drawer.close()}>
+    {result.data?.total ?? 0} Treffer anzeigen
+  </button>
+</dialog>
