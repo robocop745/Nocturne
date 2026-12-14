@@ -1,0 +1,205 @@
+package streaming
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sync"
+	"time"
+)
+
+type Manager struct {
+	mu          sync.Mutex
+	ctx         context.Context
+	root, cache string
+	gpu         bool
+	ttl         time.Duration
+	jobs        map[string]*job
+}
+type job struct {
+	id, dir   string
+	scene     int64
+	last      time.Time
+	cancel    context.CancelFunc
+	done      chan struct{}
+	ready     chan struct{}
+	published string
+}
+
+func New(ctx context.Context, root, cache string, gpu bool, ttl time.Duration) *Manager {
+	m := &Manager{ctx: ctx, root: root, cache: cache, gpu: gpu, ttl: ttl, jobs: map[string]*job{}}
+	// This installation owns the session namespace. Retire orphaned jobs after a crash.
+	sessionDir := regexp.MustCompile(`^hls-[0-9]+$`)
+	if entries, e := os.ReadDir(cache); e == nil {
+		for _, d := range entries {
+			if d.IsDir() && sessionDir.MatchString(d.Name()) {
+				os.RemoveAll(filepath.Join(cache, d.Name()))
+			}
+		}
+	}
+	go m.reap()
+	return m
+}
+func (m *Manager) reap() {
+	ticker := time.NewTicker(min(m.ttl/2, 15*time.Second))
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+		case <-m.ctx.Done():
+		}
+		m.mu.Lock()
+		for client, j := range m.jobs {
+			if m.ctx.Err() != nil || time.Since(j.last) >= m.ttl {
+				m.stop(client)
+			}
+		}
+		m.mu.Unlock()
+		if m.ctx.Err() != nil {
+			return
+		}
+	}
+}
+
+// Caller holds mu. Never remove a directory before the child has exited.
+func (m *Manager) stop(client string) {
+	if old := m.jobs[client]; old != nil {
+		delete(m.jobs, client)
+		old.cancel()
+		go func() { <-old.done; os.RemoveAll(old.dir) }()
+	}
+}
+func (m *Manager) Stop(client string) { m.mu.Lock(); defer m.mu.Unlock(); m.stop(client) }
+func (m *Manager) Start(client string, s Source, q string, offset float64) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.stop(client)
+	if s.Mode(q) == "direct" {
+		return "", nil
+	}
+	if len(m.jobs) >= 8 {
+		return "", errors.New("capacity reached")
+	}
+	if err := os.MkdirAll(m.cache, 0700); err != nil {
+		return "", err
+	}
+	dir, e := os.MkdirTemp(m.cache, "hls-")
+	if e != nil {
+		return "", e
+	}
+	ctx, cancel := context.WithCancel(m.ctx)
+	j := &job{id: rand.Text(), scene: s.ID, dir: dir, last: time.Now(), cancel: cancel, done: make(chan struct{}), ready: make(chan struct{})}
+	m.jobs[client] = j
+	go m.run(ctx, j, s, q, offset)
+	return j.id, nil
+}
+func (m *Manager) run(ctx context.Context, j *job, s Source, q string, offset float64) {
+	defer close(j.done)
+	encoders := []string{"cpu"}
+	if s.Mode(q) == "remux" {
+		encoders = []string{"copy"}
+	} else if m.gpu {
+		encoders = []string{"cuda", "nvenc", "cpu"}
+	}
+	for _, enc := range encoders {
+		if ctx.Err() != nil {
+			return
+		}
+		dir := filepath.Join(j.dir, enc)
+		if os.Mkdir(dir, 0700) != nil {
+			return
+		}
+		f, e := Open(m.root, s.Path)
+		if e != nil {
+			return
+		}
+		cmd := exec.CommandContext(ctx, "ffmpeg", args(q, enc, offset)...)
+		cmd.Dir = dir
+		cmd.ExtraFiles = []*os.File{f}
+		e = cmd.Start()
+		f.Close()
+		if e != nil {
+			continue
+		}
+		exit := make(chan error, 1)
+		go func() { exit <- cmd.Wait() }()
+		tick := time.NewTicker(60 * time.Millisecond)
+		for {
+			var finished bool
+			select {
+			case e = <-exit:
+				finished = true
+			case <-tick.C:
+			}
+			if !finished || e == nil {
+				if _, err := os.Stat(filepath.Join(dir, "index.m3u8")); err == nil {
+					// Publish exactly one attempt. Switching after the client reads init.mp4 would mix tracks.
+					j.published = dir
+					close(j.ready)
+					tick.Stop()
+					if !finished {
+						<-exit
+					}
+					return
+				}
+			}
+			if finished {
+				tick.Stop()
+				break
+			}
+		}
+	}
+}
+
+// Encoder reports the first successfully published rendition, including fallback.
+func (m *Manager) Encoder(ctx context.Context, client, id string, scene int64) (string, error) {
+	dir, e := m.readyDir(ctx, client, id, scene)
+	if e != nil {
+		return "", e
+	}
+	if filepath.Base(dir) == "cpu" {
+		return "cpu", nil
+	}
+	return "nvenc", nil
+}
+func (m *Manager) Asset(ctx context.Context, client, id string, scene int64, name string) (*os.File, error) {
+	dir, e := m.readyDir(ctx, client, id, scene)
+	if e != nil {
+		return nil, e
+	}
+	return os.OpenInRoot(dir, name)
+}
+func (m *Manager) readyDir(ctx context.Context, client, id string, scene int64) (string, error) {
+	m.mu.Lock()
+	j := m.jobs[client]
+	if j == nil || j.id != id || j.scene != scene {
+		m.mu.Unlock()
+		return "", os.ErrNotExist
+	}
+	j.last = time.Now()
+	m.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-j.ready:
+	case <-j.done:
+		select {
+		case <-j.ready:
+		default:
+			return "", fmt.Errorf("encoder failed")
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.jobs[client] != j {
+		return "", os.ErrNotExist
+	}
+	return j.published, nil
+}

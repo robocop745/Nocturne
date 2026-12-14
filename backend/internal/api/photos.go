@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/go-chi/chi/v5"
+	"mime"
 	"net/http"
 	"nocturne/internal/whisparr"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -41,7 +43,10 @@ func (k signingKey) mac(r *http.Request, path, expiry string) string {
 }
 func (k signingKey) url(r *http.Request, kind string, id int64) string {
 	path := fmt.Sprintf("/api/media/%s/%d", kind, id)
-	expiry := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
+	return k.sign(r, path, time.Hour)
+}
+func (k signingKey) sign(r *http.Request, path string, ttl time.Duration) string {
+	expiry := strconv.FormatInt(time.Now().Add(ttl).Unix(), 10)
 	return path + "?expires=" + expiry + "&sig=" + k.mac(r, path, expiry)
 }
 func (s *server) sets(r *http.Request, k signingKey, uid, id int64) ([]photoSet, error) {
@@ -76,6 +81,9 @@ func (s *server) sets(r *http.Request, k signingKey, uid, id int64) ([]photoSet,
 func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 	key := signingKey(rand.Text())
 	s.catalogRoutes(router, key)
+	if s.streams != nil {
+		s.videoRoutes(router, key, worker.Root)
+	}
 	router.Get("/api/photos", func(w http.ResponseWriter, r *http.Request) {
 		u, e := s.current(r)
 		if e != nil {
@@ -145,6 +153,10 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 			return
 		}
 		data["sets"] = sets
+		if s.previews != nil {
+			s.previews.Queue(id, false)
+			data["trickplay"] = key.sign(r, fmt.Sprintf("/api/media/video/%d/preview.vtt", id), time.Hour)
+		}
 		respond(w, 200, data)
 	})
 	router.Get("/api/media/{kind}/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -153,10 +165,7 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 			w.WriteHeader(401)
 			return
 		}
-		q := r.URL.Query()
-		expires := q.Get("expires")
-		until, _ := strconv.ParseInt(expires, 10, 64)
-		if until <= time.Now().Unix() || !hmac.Equal([]byte(q.Get("sig")), []byte(key.mac(r, r.URL.Path, expires))) {
+		if !key.valid(r) {
 			w.WriteHeader(403)
 			return
 		}
@@ -186,6 +195,19 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 			w.WriteHeader(404)
 			return
 		}
+		if kind == "original" {
+			if !strings.HasPrefix(file, "/media/") {
+				w.WriteHeader(404)
+				return
+			}
+			switch strings.ToLower(filepath.Ext(file)) {
+			case ".jpg", ".jpeg", ".png", ".webp", ".avif":
+			default:
+				w.WriteHeader(404)
+				return
+			}
+			w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": filepath.Base(file)}))
+		}
 		f, e := os.OpenInRoot(root, strings.TrimPrefix(file, "/media/"))
 		if e != nil {
 			w.WriteHeader(404)
@@ -199,4 +221,10 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 		http.ServeContent(w, r, file, time.Time{}, f)
 	})
+}
+func (k signingKey) valid(r *http.Request) bool {
+	q := r.URL.Query()
+	expires := q.Get("expires")
+	until, e := strconv.ParseInt(expires, 10, 64)
+	return e == nil && until > time.Now().Unix() && hmac.Equal([]byte(q.Get("sig")), []byte(k.mac(r, r.URL.Path, expires)))
 }

@@ -11,16 +11,21 @@ import (
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/time/rate"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"nocturne/internal/auth"
 	"nocturne/internal/config"
 	"nocturne/internal/search"
+	"nocturne/internal/streaming"
+	"nocturne/internal/trickplay"
 	"sync"
 	"time"
 )
 
 type server struct {
+	streams       *streaming.Manager
+	previews      *trickplay.Worker
 	index         *search.Manager
 	db            *sql.DB
 	secure        bool
@@ -38,6 +43,10 @@ type user struct {
 func New(ctx context.Context, db *sql.DB, c config.Config) http.Handler {
 	s := &server{index: search.New(db, c.Search, c.SearchKey), db: db, secure: c.Secure, search: c.Search, dummy: auth.Hash(rand.Text()), slots: make(chan struct{}, 3), peers: make(map[string]*rate.Limiter)}
 	go s.index.Run(ctx)
+	gpu := streaming.Probe(ctx, c.Hardware)
+	log.Printf("transcoder mode=%s NVENC available=%t", c.Hardware, gpu)
+	s.streams = streaming.New(ctx, "/media", "/appdata/cache/transcode", gpu, 3*time.Minute)
+	s.previews = trickplay.New(ctx, db, "/media", "/appdata/cache/trickplay")
 	r := chi.NewRouter()
 	origin := c.Origin
 	r.Use(func(next http.Handler) http.Handler {

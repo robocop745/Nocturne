@@ -67,6 +67,7 @@ export type Suggestions = {
   tags: Entity[];
 };
 export type Stream = {
+  encoder?: 'nvenc' | 'cpu';
   mode: 'direct' | 'remux' | 'transcode';
   url: string;
   offset_seconds: number;

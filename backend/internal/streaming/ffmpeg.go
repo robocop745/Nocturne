@@ -1,0 +1,131 @@
+package streaming
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Source struct {
+	ID                 int64
+	Path, Video, Audio string
+	Duration           float64
+}
+
+func (s Source) Mode(quality string) string {
+	if quality != "original" || !strings.EqualFold(s.Video, "h264") {
+		return "transcode"
+	}
+	switch strings.ToLower(filepath.Ext(s.Path)) {
+	case ".mp4", ".m4v":
+		switch strings.ToLower(s.Audio) {
+		case "", "aac", "mp3":
+			return "direct"
+		}
+	}
+	return "remux"
+}
+func Open(root, path string) (*os.File, error) {
+	rel, ok := strings.CutPrefix(path, "/media/")
+	if !ok || !filepath.IsLocal(rel) {
+		return nil, os.ErrPermission
+	}
+	f, err := os.OpenInRoot(root, rel)
+	if err != nil {
+		return nil, err
+	}
+	if st, e := f.Stat(); e != nil || !st.Mode().IsRegular() {
+		f.Close()
+		return nil, os.ErrInvalid
+	}
+	return f, nil
+}
+
+// Probe a real encoder session. The encoder list alone cannot establish driver access.
+func Probe(ctx context.Context, mode string) bool {
+	if mode == "cpu" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=256x256", "-frames:v", "1", "-c:v", "h264_nvenc", "-f", "null", "-").Run() == nil
+}
+func Input() []string {
+	return []string{"-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm,avi,mpeg,mpegts,flv,asf,ogg", "-i", "/proc/self/fd/3"}
+}
+
+var rates = map[string]string{"original": "8M", "1080": "5M", "720": "2800k", "480": "1400k"}
+
+func Quality(q string) (string, error) {
+	q = strings.TrimSuffix(strings.ToLower(q), "p")
+	if q == "" {
+		q = "original"
+	}
+	if rates[q] == "" {
+		return "", errors.New("invalid quality")
+	}
+	return q, nil
+}
+func args(q, encoder string, offset float64) []string {
+	a := []string{"-nostdin", "-v", "error", "-y", "-threads", "2"}
+	if offset > 0 {
+		a = append(a, "-ss", strconv.FormatFloat(offset, 'f', 3, 64))
+	}
+	if encoder == "cuda" {
+		a = append(a, "-hwaccel", "cuda", "-hwaccel_output_format", "cuda")
+	}
+	a = append(a, Input()...)
+	a = append(a, "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-sn", "-dn")
+	if encoder == "copy" {
+		a = append(a, "-c:v", "copy")
+	} else {
+		h := q
+		if q == "original" {
+			h = "trunc(ih/2)*2"
+		}
+		filter := fmt.Sprintf("scale=-2:%s,format=yuv420p", h)
+		if encoder == "cuda" {
+			filter = fmt.Sprintf("scale_cuda=-2:%s:format=nv12", h)
+		}
+		a = append(a, "-vf", filter, "-force_key_frames", "expr:gte(t,n_forced*4)", "-b:v", rates[q])
+		if encoder == "cpu" {
+			a = append(a, "-c:v", "libx264", "-preset", "veryfast", "-threads", "4")
+		} else {
+			a = append(a, "-c:v", "h264_nvenc", "-preset", "p4")
+		}
+	}
+	return append(a, "-c:a", "aac", "-ac", "2", "-b:a", "160k", "-f", "hls", "-hls_time", "4", "-hls_playlist_type", "event", "-hls_segment_type", "fmp4", "-hls_flags", "temp_file", "-hls_segment_filename", "seg%d.m4s", "index.m3u8")
+}
+
+// A copied stream must start on a seekable keyframe. Let the player skip the remaining fraction.
+func Keyframe(ctx context.Context, root, path string, at float64) float64 {
+	if at <= 0 {
+		return 0
+	}
+	f, e := Open(root, path)
+	if e != nil {
+		return 0
+	}
+	defer f.Close()
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	args := []string{"-v", "error", "-select_streams", "V:0", "-read_intervals", fmt.Sprintf("%.3f%%+#1", at), "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0"}
+	cmd := exec.CommandContext(ctx, "ffprobe", append(args, Input()...)...)
+	cmd.ExtraFiles = []*os.File{f}
+	data, e := cmd.Output()
+	if e != nil {
+		return 0
+	}
+	stamp, flags, _ := strings.Cut(string(data), ",")
+	n, e := strconv.ParseFloat(stamp, 64)
+	if e == nil && strings.Contains(flags, "K") && n > 0 && n <= at {
+		return n
+	}
+	return 0
+}

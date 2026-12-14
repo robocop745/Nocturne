@@ -6,6 +6,8 @@ export type Cue = {
   y: number;
   width: number;
   height: number;
+  sheetWidth: number;
+  sheetHeight: number;
 };
 function seconds(timestamp: string) {
   return timestamp.split(':').reduce((n, v) => n * 60 + Number(v), 0);
@@ -34,7 +36,19 @@ export function cues(text: string, base: string): Cue[] {
       y: +y,
       width: +w,
       height: +h,
+      sheetWidth: 0,
+      sheetHeight: 0,
     });
   }
+  const bounds = new Map<string, [number, number]>();
+  for (const cue of result) {
+    const [width, height] = bounds.get(cue.image) ?? [0, 0];
+    bounds.set(cue.image, [
+      Math.max(width, cue.x + cue.width),
+      Math.max(height, cue.y + cue.height),
+    ]);
+  }
+  for (const cue of result)
+    [cue.sheetWidth, cue.sheetHeight] = bounds.get(cue.image)!;
   return result;
 }

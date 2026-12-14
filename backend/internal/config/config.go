@@ -9,6 +9,7 @@ import (
 )
 
 type Config struct {
+	Hardware                                              string
 	Vault                                                 *crypto.Vault
 	DSN, Search, SearchKey, Origin, Admin, Password, Addr string
 	Secure                                                bool
@@ -16,6 +17,14 @@ type Config struct {
 
 func Load() (Config, error) {
 	c := Config{SearchKey: os.Getenv("MEILI_API_KEY"), DSN: os.Getenv("DATABASE_URL"), Search: strings.TrimRight(os.Getenv("MEILI_URL"), "/"), Origin: os.Getenv("PUBLIC_ORIGIN"), Admin: os.Getenv("ADMIN_USER"), Password: os.Getenv("ADMIN_PASSWORD"), Addr: os.Getenv("LISTEN_ADDR")}
+	c.Hardware = os.Getenv("TRANSCODER_HWACCEL")
+	switch c.Hardware {
+	case "":
+		c.Hardware = "auto"
+	case "cpu", "nvenc", "auto":
+	default:
+		return c, errors.New("invalid TRANSCODER_HWACCEL")
+	}
 	if key := os.Getenv("ENCRYPTION_KEY"); key != "" {
 		var err error
 		c.Vault, err = crypto.New(key)

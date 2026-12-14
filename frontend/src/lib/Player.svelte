@@ -14,6 +14,8 @@
   let { scene, start }: { scene: Detail; start: number } = $props();
   let video: HTMLVideoElement, frame: HTMLDivElement;
   let engine: Hls | undefined, request: AbortController | undefined;
+  let client = '';
+  let encoder = $state<Stream['encoder']>();
   let quality = $state('original'),
     mode = $state<Stream['mode']>(),
     offset = 0;
@@ -101,12 +103,15 @@
           '/playback?quality=' +
           quality +
           '&offset_seconds=' +
-          at.toFixed(3),
+          at.toFixed(3) +
+          '&client=' +
+          client,
         { signal },
       );
       if (signal.aborted) return;
       offset = stream.offset_seconds;
       mode = stream.mode;
+      encoder = stream.encoder;
       const url = new URL(stream.url, location.origin);
       if (
         url.origin !== location.origin ||
@@ -137,7 +142,7 @@
         if (signal.aborted) return;
         if (!Hls.isSupported())
           throw new Error('HLS wird von diesem Browser nicht unterstützt.');
-        engine = new Hls();
+        engine = new Hls({ startPosition: Math.max(0, at - offset) });
         engine.on(Hls.Events.ERROR, (_, data) => {
           if (data.fatal && !signal.aborted) {
             failure = 'Stream unterbrochen.';
@@ -156,7 +161,7 @@
   }
   function seek(value: number) {
     const next = position(value);
-    if (mode === 'transcode' || next < offset || finished)
+    if (mode === 'transcode' || mode === 'remux' || next < offset || finished)
       void load(next, playing);
     else {
       video.currentTime = next - offset;
@@ -260,16 +265,21 @@
     preview = position(((e.clientX - rect.left) / rect.width) * duration);
   }
   onMount(() => {
+    client = crypto.getRandomValues(new Uint32Array(4)).join('-');
     duration = scene.duration_seconds || 0;
     void load(position(start), start > 0);
     const controller = new AbortController();
-    if (scene.trickplay) {
-      fetch(scene.trickplay, { signal: controller.signal })
-        .then(async (res) => {
-          if (res.ok) sprites = cues(await res.text(), res.url);
-        })
-        .catch(() => {});
+    let retry: ReturnType<typeof setTimeout>;
+    async function fetchPreview(url: string, attempts = 0) {
+      const res = await fetch(url, { signal: controller.signal });
+      if (res.status === 202 && attempts < 90 && !controller.signal.aborted) {
+        retry = setTimeout(
+          () => void fetchPreview(url, attempts + 1).catch(() => {}),
+          3000,
+        );
+      } else if (res.status === 200) sprites = cues(await res.text(), res.url);
     }
+    if (scene.trickplay) void fetchPreview(scene.trickplay).catch(() => {});
     const timer = setInterval(() => {
       if (playing && !loading) save();
     }, 10000);
@@ -277,6 +287,7 @@
       save();
       request?.abort();
       controller.abort();
+      clearTimeout(retry);
       clearInterval(timer);
       clearTimeout(hideTimer);
       clearTimeout(feedbackTimer);
@@ -368,7 +379,12 @@
               width="144"
               viewBox={[cue.x, cue.y, cue.width, cue.height].join(' ')}
             >
-              <image href={cue.image} width="auto" height="auto" />
+              <image
+                href={cue.image}
+                width={cue.sheetWidth}
+                height={cue.sheetHeight}
+                preserveAspectRatio="none"
+              />
             </svg>{/if}
           {time(preview)}
         </div>
@@ -434,7 +450,11 @@
         {mode === 'direct'
           ? 'Direct Play'
           : mode === 'transcode'
-            ? 'NVENC'
+            ? encoder === 'cpu'
+              ? 'CPU'
+              : encoder === 'nvenc'
+                ? 'NVENC'
+                : 'Transcoding'
             : mode === 'remux'
               ? 'Remux'
               : ''}

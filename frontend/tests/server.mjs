@@ -126,6 +126,7 @@ createServer(async (req, res) => {
           : 'transcode';
     return send({
       mode,
+      encoder: mode === 'transcode' ? 'nvenc' : undefined,
       offset_seconds:
         mode === 'transcode' ? Number(p.get('offset_seconds')) : 0,
       url:

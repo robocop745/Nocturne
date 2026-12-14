@@ -28,6 +28,7 @@ type job struct {
 	event              string
 }
 type Worker struct {
+	Preview func(int64)
 	Changed func()
 	queue   []job
 	DB      *sql.DB
@@ -303,6 +304,9 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs) e
 	exec("DELETE FROM picture_sets s WHERE scene_id=$1 AND NOT EXISTS(SELECT FROM pictures WHERE set_id=s.id)", sid)
 	if failure != nil || tx.Commit() != nil {
 		return errors.New("database upsert failed")
+	}
+	if w.Preview != nil {
+		w.Preview(sid)
 	}
 	return nil
 }

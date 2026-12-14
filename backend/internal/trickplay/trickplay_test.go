@@ -1,0 +1,46 @@
+package trickplay
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestSprite(t *testing.T) {
+	if _, e := exec.LookPath("ffmpeg"); e != nil {
+		t.Skip("requires ffmpeg")
+	}
+	root := t.TempDir()
+	if b, e := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=256x144:rate=2", "-t", "23", "-c:v", "libx264", filepath.Join(root, "movie.mp4")).CombinedOutput(); e != nil {
+		t.Fatal(e, string(b))
+	}
+	w := Worker{root: root, cache: t.TempDir()}
+	path := "/media/movie.mp4"
+	if e := w.Generate(t.Context(), 1, path, 23, false); e != nil {
+		t.Fatal(e)
+	}
+	for _, ext := range []string{".vtt", ".webp"} {
+		f, e := w.Open(1, path, ext)
+		if e != nil {
+			t.Fatal(e)
+		}
+		f.Close()
+	}
+	files, _ := os.ReadDir(w.cache)
+	for _, file := range files {
+		path := filepath.Join(w.cache, file.Name())
+		if filepath.Ext(path) == ".vtt" {
+			data, _ := os.ReadFile(path)
+			if !strings.Contains(string(data), "00:00:20.000 --> 00:00:23.000\nsheet.webp#xywh=320,0,160,90") {
+				t.Fatal(string(data))
+			}
+		} else {
+			out, e := exec.Command("ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", path).Output()
+			if e != nil || strings.TrimSpace(string(out)) != "480,90" {
+				t.Fatal(e, string(out))
+			}
+		}
+	}
+}

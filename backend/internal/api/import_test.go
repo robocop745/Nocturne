@@ -13,8 +13,12 @@ import (
 	"nocturne/internal/db"
 	"nocturne/internal/imaging"
 	"nocturne/internal/search"
+	"nocturne/internal/streaming"
+	"nocturne/internal/trickplay"
 	"nocturne/internal/whisparr"
 	"os"
+	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -65,7 +69,10 @@ func TestWhisparr(t *testing.T) {
 	v, _ := crypto.New(strings.Repeat("aa", 32))
 	worker := &whisparr.Worker{DB: pool, Root: root, Cache: imaging.Cache(t.TempDir()), Vault: v}
 	router := chi.NewRouter()
-	s := &server{db: pool}
+	ctxVideo, stopVideo := context.WithCancel(t.Context())
+	s := &server{db: pool, streams: streaming.New(ctxVideo, root, t.TempDir(), false, time.Minute), previews: trickplay.New(ctxVideo, pool, root, t.TempDir())}
+	defer stopVideo()
+	worker.Preview = func(id int64) { s.previews.Queue(id, false) }
 	if endpoint := os.Getenv("TEST_MEILI_URL"); endpoint != "" {
 		s.index = search.New(pool, endpoint, os.Getenv("TEST_MEILI_KEY"))
 		if e = s.index.Sync(t.Context(), true); e != nil {
@@ -160,14 +167,85 @@ func TestWhisparr(t *testing.T) {
 	}
 	scene := fmt.Sprintf("/api/scenes/%d", sid)
 	var detail struct {
-		Sets   []photoSet
-		Poster string
-		Tags   []any
+		Trickplay string
+		Sets      []photoSet
+		Poster    string
+		Tags      []any
 	}
 	if json.Unmarshal([]byte(call("GET", scene, "", 200)), &detail) != nil || len(detail.Tags) != 3 || len(detail.Sets) != 1 || detail.Poster == "" {
 		t.Fatal("bad detail")
 	}
+	call("POST", fmt.Sprintf("/api/admin/trickplay?id=%d", sid), "{}", 202)
+	var vtt string
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		r := httptest.NewRequest("GET", detail.Trickplay, nil)
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: session})
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if w.Code == 200 {
+			vtt = w.Body.String()
+			break
+		}
+		if w.Code != 202 {
+			t.Fatal(w.Code)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	sprite := regexp.MustCompile(`/api/media/[^#]+\.webp[^#]+`).FindString(vtt)
+	if sprite == "" || !strings.Contains(vtt, "#xywh=0,0,160,90") {
+		t.Fatal(vtt)
+	}
+	if !strings.HasPrefix(call("GET", sprite, "", 200), "RIFF") {
+		t.Fatal("WebP missing")
+	}
+	type playback struct {
+		Mode, URL string
+		Offset    float64 `json:"offset_seconds"`
+	}
+	var direct, hls playback
+	if json.Unmarshal([]byte(call("GET", scene+"/playback?quality=original", "", 200)), &direct) != nil || direct.Mode != "direct" {
+		t.Fatal(direct)
+	}
+	ranged := func(path string) {
+		r := httptest.NewRequest("GET", path, nil)
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: session})
+		r.Header.Set("Range", "bytes=0-63")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if w.Code != 206 || w.Body.Len() != 64 || !strings.HasPrefix(w.Header().Get("Content-Range"), "bytes 0-63/") {
+			t.Fatal(w.Code, w.Body.Len())
+		}
+	}
+	ranged(direct.URL)
+	call("GET", direct.URL+"bad", "", 403)
+	call("GET", scene+"/playback?quality=480&offset_seconds=NaN", "", 400)
+	if json.Unmarshal([]byte(call("GET", scene+"/playback?quality=480&offset_seconds=0.25", "", 200)), &hls) != nil || hls.Mode != "transcode" || hls.Offset != 0.25 {
+		t.Fatal(hls)
+	}
+	manifest := call("GET", hls.URL, "", 200)
+	assets := regexp.MustCompile(`/api/media/[^"\s]+`).FindAllString(manifest, -1)
+	if len(assets) < 2 {
+		t.Fatal(manifest)
+	}
+	for _, asset := range assets {
+		if !strings.Contains(asset, "&sig=") || len(call("GET", asset, "", 200)) == 0 {
+			t.Fatal("unsigned or empty media")
+		}
+		call("GET", asset+"x", "", 403)
+	}
 	pic := detail.Sets[0].Pictures[0]
+	ranged(pic.Original)
+	if os.Getenv("TEST_LIVE_PLAYER") == "1" {
+		router.Get("/api/auth/me", s.me)
+		live := httptest.NewServer(router)
+		defer live.Close()
+		cmd := exec.CommandContext(t.Context(), "node", "tests/live-player.mjs", strings.TrimPrefix(scene, "/api"))
+		cmd.Dir = "../../../frontend"
+		cmd.Env = append(os.Environ(), "API_ORIGIN="+live.URL, "TEST_SESSION="+session)
+		if b, e := cmd.CombinedOutput(); e != nil {
+			t.Fatalf("browser: %v %s", e, regexp.MustCompile(`sig=[a-f0-9]+`).ReplaceAllString(string(b), "sig=..."))
+		}
+	}
 	call("GET", detail.Poster, "", 200)
 	call("GET", pic.Thumbnail, "", 200)
 	call("GET", pic.Original, "", 200)
@@ -183,6 +261,9 @@ func TestWhisparr(t *testing.T) {
 		pool.Exec("DELETE FROM user_tag_rules WHERE tag_id=$1 AND user_id=(SELECT user_id FROM sessions WHERE digest=$2)", denied, digest(session))
 	}
 	defer clearRule()
+	for _, path := range append(assets, hls.URL, direct.URL, detail.Trickplay, sprite, scene+"/playback") {
+		call("GET", path, "", 404)
+	}
 	call("GET", pic.Original, "", 404)
 	call("GET", pic.Thumbnail, "", 404)
 	call("GET", detail.Poster, "", 404)
@@ -193,8 +274,9 @@ func TestWhisparr(t *testing.T) {
 	clearRule()
 	if s.index != nil {
 		var home struct {
-			Recent []struct{ Poster string }
-			Sets   []photoSet
+			Recent    []struct{ Poster string }
+			Trickplay string
+			Sets      []photoSet
 		}
 		if json.Unmarshal([]byte(call("GET", "/api/home", "", 200)), &home) != nil || len(home.Sets) != 1 || len(home.Recent) != 1 {
 			t.Fatal("home")

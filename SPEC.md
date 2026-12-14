@@ -37,15 +37,25 @@ PostgreSQL bleibt maßgeblich. Der Go-Prozess initialisiert scenes und performer
 
 ## 4. Wiedergabe
 
-ffprobe ermittelt Streams. Bei kompatiblem Container und Codecs Direct Play mit HTTP Range und 206. Bei kompatiblem Video, aber ungeeignetem Container per FFmpeg Remux mit Stream Copy nach HLS, bei Bedarf nur Audio nach AAC umwandeln. Sonst nach Clientprofil skalieren und per h264_nvenc in abgestimmte Varianten mit synchronen Keyframes und viersekündigen fMP4-Segmenten kodieren. Ohne NVIDIA nur bei konfiguriertem CPU-Budget Software-Encoding zulassen. Safari nutzt natives HLS, andere MSE-Clients hls.js.
+Der Player fordert pro Tab eine Variante an. Die beim Import ermittelten Streamdaten bestimmen den Modus.
 
-Der Go-Wrapper startet FFmpeg ohne Shell mit Kontext, begrenzt parallele Jobs, teilt identische Varianten je Quelldateiversion und beendet verwaiste Prozesse. Temporäre Dateien atomar veröffentlichen, Cache nach Größe und Alter räumen. Trickplay erzeugt alle zehn Sekunden ein kleines Frame, gruppiert Frames als WebP-Sprites und verknüpft Zeitbereiche per WebVTT xywh. NVIDIA benötigt Hosttreiber, Container Toolkit und video,compute,utility.
+| Anfrage | Ausgabe |
+| --- | --- |
+| Original, MP4/M4V mit H.264 und AAC, MP3 oder ohne Audio | Direct Play über `source.mp4` mit HTTP Range und 206 |
+| Original, H.264 mit anderem Container oder Tonformat | HLS-Remux mit Videokopie und AAC-Stereo. ffprobe sucht den vorherigen Keyframe, der Player überspringt die Restzeit. |
+| Anderer Videocodec oder explizit 1080p, 720p, 480p | HLS mit H.264 und AAC. FFmpeg erhält die absolute Startzeit per `-ss` vor `-i`. Original behält die Quellhöhe auf gerade Pixel gerundet. |
+
+Bei `TRANSCODER_HWACCEL=auto` oder `nvenc` prüft ein echter Encode beim Start den Treiberzugriff. FFmpeg versucht CUDA-Decoding mit scale_cuda und h264_nvenc, danach Software-Decoding mit NVENC und schließlich libx264 mit veryfast. Bei `cpu` entfällt der GPU-Test. Ein Wechsel ist nur vor Veröffentlichung der ersten Playlist möglich, damit Initialisierung und Fragmente dieselbe Spur beschreiben. Safari nutzt natives HLS, andere MSE-Clients hls.js.
+
+Unter `/api/media/video/{id}/{client}/{job}/` liefert der Server eine wachsende EVENT-Playlist `index.m3u8`, `init.mp4` und `segN.m4s`. Die Zielsegmentdauer beträgt vier Sekunden, beim Remux bestimmen vorhandene Keyframes die Grenzen. Der Manager hält maximal acht HLS-Sitzungen. Ein neuer Abruf derselben Kombination aus Sitzung und Tab beendet den bisherigen Prozess. Nach drei Minuten ohne Asset-Abruf räumt der Server die Sitzung auf. Unter `/appdata/cache/transcode` löscht er Sitzungsordner erst nach Prozessende und verwaiste Ordner beim Neustart. Das Volume muss Platz für die restliche Laufzeit aktiver Streams bieten.
+
+Nach erfolgreichem Import und beim Detailabruf prüft ein Hintergrundworker den Trickplay-Cache in `/appdata/cache/trickplay`. Szene, Pfad, Größe und Änderungszeit bestimmen die Version. Ein WebP enthält bis zu 1600 Kacheln mit 160 × 90 Pixeln, normalerweise im Zehnsekundenabstand. `preview.vtt` verweist auf `sheet.webp#xywh=…`. Während der Erstellung antwortet der Server mit 202. Der Player versucht es erneut.
 
 ## 5. Sicherheit
 
 Erststart unter PostgreSQL-Advisory-Lock mit explizitem Adminpasswort. Danach Bootstrap-Zugang aus der Umgebung entfernen. Argon2id mit 64 MiB, drei Durchläufen, zwei Lanes und individuellem Salt. Loginversuche pro Peer und parallele Hashes begrenzen. TOTP-Konten bis zur zweiten Faktorprüfung geschlossen halten. Opake Sitzung für 24 Stunden, HttpOnly, SameSite=Strict, Secure außer bei explizitem lokalem HTTP. Schreibzugriffe erfordern exakten Origin. Keine Tokens in Logs. TLS-Proxy begrenzt zusätzlich pro Client.
 
-Spätere Medien-URLs per HMAC-SHA256 über Methode, kanonischen Ressourcenbezeichner, Sitzung und kurze Ablaufzeit signieren. Alle Playlist-Einträge separat signieren, konstantzeitlich prüfen, Sitzung und Rechte erneut prüfen. Keine frei wählbaren Dateipfade. PWA darf nur statische UI-Ressourcen offline speichern. Container mit minimalen Rechten, schreibgeschütztem Root-Dateisystem und separaten beschreibbaren Volumes betreiben.
+Jeder Medienabruf prüft die aktive Sitzung, eine HMAC-SHA256-Signatur über GET, Pfad, Ablaufzeit und Sitzung sowie die aktuelle Sichtbarkeit in PostgreSQL. Die Signaturen gelten für Fotos und VTT eine Stunde, für Video, einzeln signierte HLS-Ressourcen und Sprites zwölf Stunden, höchstens bis zum Backend-Neustart oder Sitzungsende. Der Server öffnet Originalbilder und Videos ausschließlich über Datenbankpfade mit os.OpenInRoot unter /media. Die Lightbox verwendet dieselbe signierte Original-URL für Anzeige und Download. PWA darf nur statische UI-Ressourcen offline speichern. Container mit minimalen Rechten, schreibgeschütztem Root-Dateisystem und separaten beschreibbaren Volumes betreiben.
 
 ## 6. Roadmap
 
@@ -53,16 +63,16 @@ Spätere Medien-URLs per HMAC-SHA256 über Methode, kanonischen Ressourcenbezeic
 - [x] Phase 2 – Whisparr-v3-Import, Schlüsselverwaltung, inkrementeller Abgleich
 - [x] Phase 3 – Meilisearch, Facetten, Tag-RBAC, Dashboard, Verzeichnisse und persönliche Interaktionen
 - [ ] Kontoverwaltung und TOTP
-- [ ] Phase 4 – Player, Direct Play, HLS, NVENC und Trickplay
+- [x] Phase 4 – Player, Direct Play, HLS, NVENC und Trickplay
 - [x] Phase 5 – Desktop- und Mobile-Frontend, Player, Fotogalerie und PWA gegen den unten definierten Vertrag
-- [ ] Integration – Video-API mit dem Go-Backend verifizieren
+- [x] Integration – Video-API mit dem Go-Backend verifizieren
 - [ ] Phase 6 – Lasttests, Sicherheitsprüfung, Wiederherstellung und Unraid-Release
 
 ## 7. Phase 5 – Webclient und Schnittstellen
 
 ### Stand und Grenzen
 
-Der geprüfte Go-Stand bietet GET /api/health, POST /api/auth/login, POST /api/auth/logout und GET /api/auth/me. Phase 2 stellt zusätzlich den Import, GET /api/photos, GET /api/scenes/{id} und signierte Bildabrufe bereit. Phase 3 ergänzt Suche, Home-Reihen, Verzeichnisse, persönliche Schreibzugriffe und GET /api/tags. Die Videoauslieferung bleibt für Phase 4 offen. Die folgenden Medienrouten sind der **vom Webclient erwartete Vertrag**. Bis zur serverseitigen Implementierung zeigt der Client bei fehlenden Listenrouten eine Meldung an. Es gibt keine Testdaten im Produktivbetrieb. Das Admin-Menü ist auf den Systemstatus beschränkt. Der Server bleibt für Sitzung, Objektberechtigungen, Facetten, persönliche Daten und Signaturen verantwortlich.
+Der geprüfte Go-Stand bietet GET /api/health, POST /api/auth/login, POST /api/auth/logout und GET /api/auth/me. Phase 2 stellt zusätzlich den Import, GET /api/photos, GET /api/scenes/{id} und signierte Bildabrufe bereit. Phase 3 ergänzt Suche, Home-Reihen, Verzeichnisse, persönliche Schreibzugriffe und GET /api/tags. Phase 4 verbindet Player und Galerie mit den signierten Medienrouten. Es gibt keine Testdaten im Produktivbetrieb. Das Admin-Menü ist auf den Systemstatus beschränkt. Der Server bleibt für Sitzung, Objektberechtigungen, Facetten, persönliche Daten und Signaturen verantwortlich.
 
 ### Navigation und Zustand
 
@@ -84,14 +94,15 @@ Alle Pfade relativ zu /api. Die TypeScript-Typen in frontend/src/lib/catalog.ts 
 | GET performers/{id}, GET studios/{id} | Profile mit aliases, metadata, scenes, sets und ggf. studios für Unterstudios |
 | GET photos | PhotoSet[] mit Szenenbezug und Cover |
 | GET scenes/{id} | Detail mit Tags, can_tag, persönlichen Werten, Sets samt Bildern und optionaler Trickplay-VTT |
-| GET scenes/{id}/playback | Parameter quality (original, 1080, 720 oder 480) und offset_seconds. Antwort Stream mit mode, url und offset_seconds |
+| GET scenes/{id}/playback | Parameter quality (original, 1080, 720 oder 480) sowie offset_seconds und optional client (Tab-ID). Antwort Stream mit mode, url, offset_seconds und bei Transcoding encoder (cpu oder nvenc) |
+| POST admin/trickplay?id={id} | Vorschau für eine sichtbare Szene neu erzeugen, nur Admin mit passendem Origin, 202 |
 | GET media/{pfad} | Signierte Medien, Playlists, Segmente, VTT, Sprites, WebP-Thumbnails und Originalbilder. Pfadsegmente aus Buchstaben, Ziffern, Bindestrich und Unterstrich mit optionaler Dateiendung. Signaturen im Querystring |
 | POST scenes/{id}/interaction | Ausschließlich übermittelte Felder ändern. JSON mit favorite (bool), rating (1–5 oder null) oder progress_seconds und ended (bool). Erfolg 204. Bei ended Fortschritt zurücksetzen und Zähler atomar erhöhen |
 | POST scenes/{id}/tags | JSON mit name (1–64 Zeichen). Rechte prüfen, privates Label für Sitzungskonto verknüpfen, Tag mit source custom zurückgeben |
 
 **Suchsemantik.** q enthält Text. tag und performer sind wiederholbare IDs mit tag_mode bzw. performer_mode (AND als Standard oder OR). exclude enthält wiederholbare Tag-IDs, von denen keine vorkommen darf. studio und height sind wiederholbare Werte mit OR innerhalb einer Dimension. pictures=1, unseen=1 und favorite=1 sind optionale Bedingungen. Gruppen werden per AND verknüpft. facets enthält tags, performers, studios und resolutions mit id, name und count. Bei Auflösungen ist id die Pixelhöhe. Auch gewählte Werte mit null Treffern müssen abwählbar bleiben. Die API muss personenbezogene Filter mit SQL abgleichen und darf keine gesperrten Facetten offenlegen. Alternative Parameter sind include_tags, exclude_tags, performers, studios, resolution, has_pictures, unwatched_only und favorites_only. Listen dürfen auch kommasepariert sein. year oder release_year wählen Jahre aus. min_year, max_year, min_duration und max_duration setzen inklusive Grenzen in Jahren bzw. Minuten. Ungesehen bedeutet watch_count gleich null.
 
-**Medienzeit.** direct bezeichnet die Originaldatei, remux und transcode HLS. Die Antwort nennt den tatsächlichen absoluten Beginn des zurückgegebenen Streams. Bei vollständigen Dateien ist er null. Der Client setzt die lokale Zeit auf Ziel minus Beginn. Für einen Transcode fordert er nach jedem Seek einen neuen Stream mit absoluter Zielzeit an. Die Wiedergabe meldet alle zehn Sekunden, beim Pausieren und am Ende die absolute Position. Bei Qualitätswechsel bleiben Position und Wiedergabestatus erhalten. VTT-Cues nutzen absolute Zeiten und relativ zur VTT auflösbare signierte WebP-URLs mit #xywh=x,y,w,h. Alle Ressourcen liegen unter /api/media/. Für spätes Laden, Range-Zugriffe und lange Sitzungen ist die Gültigkeit der URLs serverseitig zu berücksichtigen.
+**Medienzeit.** direct bezeichnet die Originaldatei, remux und transcode HLS. Die Antwort nennt den tatsächlichen absoluten Beginn des zurückgegebenen Streams. Bei vollständigen Dateien ist er null. Der Client setzt die lokale Zeit auf Ziel minus Beginn. Für Remux und Transcode fordert er nach jedem Seek einen neuen Stream mit absoluter Zielzeit an. Die Wiedergabe meldet alle zehn Sekunden, beim Pausieren und am Ende die absolute Position. Bei Qualitätswechsel bleiben Position und Wiedergabestatus erhalten. VTT-Cues nutzen absolute Zeiten und relativ zur VTT auflösbare signierte WebP-URLs mit #xywh=x,y,w,h. Alle Ressourcen liegen unter /api/media/. Für spätes Laden, Range-Zugriffe und lange Sitzungen ist die Gültigkeit der URLs serverseitig zu berücksichtigen.
 
 **Eingabe.** Leertaste oder K pausiert und startet. J/L oder Links/Rechts springen zehn Sekunden, M schaltet den Ton um und F öffnet Vollbild. Auf Touchscreens springen Doppeltipps links oder rechts. Eine Spreizgeste öffnet Vollbild, soweit der Browser dies zulässt. Die Lightbox unterstützt Wischen, Pfeiltasten, Zoom mit Verschieben, Diashow und Download.
 
@@ -109,7 +120,7 @@ npx playwright install chromium
 npm test
 ```
 
-Alternativ CHROMIUM_PATH auf ein vorhandenes Chromium setzen und den Browser-Download auslassen. Playwright startet den Produktionsbuild und einen separaten Testserver auf Loopback-Ports 4186/4187. Der Server erzeugt ein synthetisches Testvideo per FFmpeg und simuliert API-Antworten einschließlich der Startzeit eines Transcodes. Diese Tests prüfen die Client-Integration. Die Abnahme mit echtem Meilisearch-Index, NVENC, Rechteprüfung und Safari auf iOS steht aus.
+Alternativ CHROMIUM_PATH auf ein vorhandenes Chromium setzen und den Browser-Download auslassen. Playwright startet den Produktionsbuild und einen separaten Testserver auf Loopback-Ports 4186/4187. Der Server erzeugt ein synthetisches Testvideo per FFmpeg und simuliert API-Antworten einschließlich der Startzeit eines Transcodes. Diese Tests prüfen die Client-Integration. Der zusätzliche Test mit TEST_LIVE_PLAYER=1 in backend/test-import.sh nutzt den gebauten SvelteKit-Proxy, Chromium, das Go-Backend und echtes FFmpeg. Er prüft Direct Play, Timeline-Vorschau, CPU-HLS, Seeking und Foto-Download. Die Go-Integration prüft außerdem PostgreSQL, Meilisearch, Range und nachträgliche RBAC-Sperren. Die Hardwareabnahme mit NVIDIA und Safari auf iOS steht aus.
 
 ## 8. Phase 2 – Eros-Import und Fotos
 

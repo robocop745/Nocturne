@@ -51,7 +51,8 @@ Die lokalen Ports 5432 und 7700 sind nur an Loopback gebunden. GET /api/health e
 - APPDATA z. B. /mnt/user/appdata/nocturne und MEDIA_PATH z. B. /mnt/user/media. config und Medien schreibgeschützt einbinden. cache vorab für die gewählte UID/GID beschreibbar machen. PG-Daten lokal auf einem für PostgreSQL geeigneten Dateisystem halten. Vor Updates Datenbank und Konfiguration sichern.
 - Bei Unraid z. B. PUID=99 und PGID=100 mit --user=99:100 für beide App-Container setzen. Falls ein Template das Backend als root startet, wechselt der Entrypoint per gosu zu den explizit gesetzten IDs. Dafür SETUID und SETGID zulassen. Der Standardpfad über --user benötigt keine Capabilities.
 - Für externen Betrieb PUBLIC_ORIGIN auf die vollständige HTTPS-Origin ohne abschließenden Slash setzen, ALLOW_HTTP=false, ORIGIN im Frontend identisch. API_ORIGIN=http://backend:8080. BIND_ADDRESS nur bei Bedarf für einen externen Reverse Proxy anpassen. Proxy muss Origin erhalten und TLS terminieren. Datenbank-URL aus Compose nur im privaten lokalen Netz verwenden.
-- Optional NVIDIA-Treiber und Container Toolkit installieren, dem Backend --runtime=nvidia sowie NVIDIA_VISIBLE_DEVICES mit Geräte-UUID und NVIDIA_DRIVER_CAPABILITIES=compute,video,utility geben. Ohne GPU bleibt der Standard void. Die tatsächliche Encoding-Pipeline folgt in Phase 4.
+- Optional NVIDIA-Treiber und Container Toolkit installieren, dem Backend --runtime=nvidia sowie NVIDIA_VISIBLE_DEVICES mit Geräte-UUID und NVIDIA_DRIVER_CAPABILITIES=compute,video,utility geben. Ohne GPU bleibt der Standard void. TRANSCODER_HWACCEL=auto oder nvenc testet beim Start einen echten Encode und fällt bei fehlender GPU auf libx264 zurück. Mit cpu lässt sich die GPU deaktivieren. Das Backend protokolliert das Testergebnis beim Start.
+- Für bis zu acht HLS-Sitzungen ausreichend Platz in /appdata/cache/transcode vorsehen. Der Ordner gehört exklusiv einer Backend-Instanz. Nach drei Minuten Inaktivität läuft eine Sitzung ab. /appdata/cache/trickplay enthält wiederverwendbare Vorschauen. Ein Admin kann über POST /api/admin/trickplay?id=123 mit Sitzung und Origin die Vorschau einer Szene erneuern. /media bleibt schreibgeschützt.
 
 ## Whisparr v3
 
@@ -64,3 +65,10 @@ Das Backend braucht Leserechte für /media und Schreibrechte für /appdata/cache
 Compose übergibt MEILI_API_KEY ausschließlich an das Backend. Standardmäßig verwendet es den vorhandenen MEILI_MASTER_KEY. Für getrennte Unraid-Container MEILI_URL und MEILI_API_KEY im Backend setzen. Ein separater Schlüssel benötigt Lese-, Schreib-, Einstellungs-, Erstellungs-, Task-Lese- und Swap-Rechte für scenes, performers und deren _rebuild-Indizes. Die Suche wird beim Start aufgebaut. Für einen manuellen Neuaufbau mit Admin-Sitzung POST /api/admin/search/reindex senden.
 
 Für den vollständigen Integrationstest ab backend die Variablen TEST_DATABASE_URL, TEST_MEILI_URL und TEST_MEILI_KEY für wegwerfbare, isolierte Testdienste setzen und ./test-import.sh starten. Der Test migriert die Testdatenbank und ersetzt die Suchindizes. Keine produktiven Verbindungen verwenden. Ohne externe Testdienste überspringt go test die entsprechenden Integrationsfälle.
+
+
+Für den zusätzlichen Browserlauf zuerst in frontend mit npm ci und npm run build den Produktionsbuild erstellen. Dann in backend mit denselben isolierten Testdiensten und installiertem Chromium ausführen.
+
+```sh
+TEST_LIVE_PLAYER=1 CHROMIUM_PATH=/usr/bin/chromium ./test-import.sh
+```
