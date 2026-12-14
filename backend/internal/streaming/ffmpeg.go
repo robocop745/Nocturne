@@ -49,7 +49,7 @@ func Open(root, path string) (*os.File, error) {
 
 // Probe a real encoder session. The encoder list alone cannot establish driver access.
 func Probe(ctx context.Context, mode string) bool {
-	if mode == "cpu" {
+	if mode != "auto" && mode != "nvenc" {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
@@ -72,7 +72,37 @@ func Quality(q string) (string, error) {
 	}
 	return q, nil
 }
-func args(q, encoder string, offset float64) []string {
+
+// Do not infer HDR from bit depth. Many Main 10 recordings are SDR.
+func hdrTransfer(ctx context.Context, root string, s Source) string {
+	switch strings.ToLower(s.Video) {
+	case "hevc", "h265", "h.265":
+	default:
+		return ""
+	}
+	f, e := Open(root, s.Path)
+	if e != nil {
+		return ""
+	}
+	defer f.Close()
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	probe := []string{"-v", "error", "-select_streams", "V:0", "-show_entries", "stream=color_transfer", "-of", "default=nw=1:nk=1"}
+	cmd := exec.CommandContext(ctx, "ffprobe", append(probe, Input()...)...)
+	cmd.ExtraFiles = []*os.File{f}
+	data, e := cmd.Output()
+	if e != nil {
+		return ""
+	}
+	transfer := strings.TrimSpace(string(data))
+	switch transfer {
+	case "smpte2084", "arib-std-b67":
+		return transfer
+	}
+	return ""
+}
+
+func args(q, encoder string, offset float64, transfer string) []string {
 	a := []string{"-nostdin", "-v", "error", "-y", "-threads", "2"}
 	if offset > 0 {
 		a = append(a, "-ss", strconv.FormatFloat(offset, 'f', 3, 64))
@@ -89,8 +119,12 @@ func args(q, encoder string, offset float64) []string {
 		if q == "original" {
 			h = "trunc(ih/2)*2"
 		}
-		filter := fmt.Sprintf("scale=-2:%s,format=yuv420p", h)
-		if encoder == "cuda" {
+		filter := fmt.Sprintf("scale=-2:%s:out_range=tv,format=yuv420p", h)
+		if transfer != "" {
+			// BT.2100 HDR to limited-range BT.709 SDR, before 8-bit quantization.
+			filter = fmt.Sprintf("zscale=w=-2:h=%s:pin=bt2020:tin=%s:min=bt2020nc:p=bt2020:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=mobius:desat=2,zscale=t=bt709:m=bt709:r=limited:d=error_diffusion,format=yuv420p", h, transfer)
+			a = append(a, "-color_primaries", "bt709", "-colorspace", "bt709", "-color_trc", "bt709", "-color_range", "tv")
+		} else if encoder == "cuda" {
 			filter = fmt.Sprintf("scale_cuda=-2:%s:format=nv12", h)
 		}
 		a = append(a, "-vf", filter, "-force_key_frames", "expr:gte(t,n_forced*4)", "-b:v", rates[q])

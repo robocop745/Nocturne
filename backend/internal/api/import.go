@@ -200,6 +200,36 @@ func (s *server) importRoutes(router chi.Router, worker *whisparr.Worker) {
 		a.Delete("/", handle)
 		a.Post("/test", handle)
 		a.Post("/sync", handle)
+		a.Post("/scan", func(w http.ResponseWriter, r *http.Request) {
+			rows, e := s.db.QueryContext(r.Context(), "SELECT id FROM whisparr_instances ORDER BY id")
+			if e != nil {
+				w.WriteHeader(503)
+				return
+			}
+			defer rows.Close()
+			var ids []int64
+			for rows.Next() {
+				var id int64
+				if rows.Scan(&id) != nil {
+					w.WriteHeader(503)
+					return
+				}
+				ids = append(ids, id)
+			}
+			if rows.Err() != nil {
+				w.WriteHeader(503)
+				return
+			}
+			if len(ids) == 0 {
+				w.WriteHeader(422)
+				return
+			}
+			if !worker.Scan(ids) {
+				w.WriteHeader(409)
+				return
+			}
+			w.WriteHeader(202)
+		})
 		a.Post("/rotate", func(w http.ResponseWriter, r *http.Request) {
 			var in struct{ ID int64 }
 			if !decode(w, r, &in) {

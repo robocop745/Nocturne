@@ -1,6 +1,6 @@
 # Nocturne auf Docker und Unraid
 
-Alle Befehle beginnen im Ordner deploy. Für lokale Entwicklung Node 24, Go 1.26.12 und Docker Compose v2 verwenden.
+Alle Befehle beginnen im Ordner deploy. Für lokale Entwicklung Node 24, npm 11, Go 1.26.12 und Docker Compose v2 verwenden.
 
 ## Erststart
 
@@ -12,7 +12,7 @@ curl -fsS --retry 10 --retry-connrefused --retry-delay 2 http://localhost:3000/a
 node --env-file=.env smoke.mjs
 ```
 
-Der Generator erzeugt vier unabhängige Zufallswerte und überschreibt keine vorhandene .env. Alternativ .env.example kopieren, alle leeren Felder mit unterschiedlichen 32-Byte-Hexwerten belegen und chmod 600 .env setzen. Nur für lokale Entwicklung ist HTTP freigegeben. Die Adresse im Browser muss exakt PUBLIC_ORIGIN entsprechen. Nur das Frontend wird veröffentlicht.
+Der Generator erzeugt vier unabhängige Zufallswerte und überschreibt keine vorhandene .env. Alternativ .env.example kopieren, POSTGRES_PASSWORD, MEILI_MASTER_KEY, ADMIN_PASSWORD und ENCRYPTION_KEY mit jeweils eigenen 32-Byte-Hexwerten belegen und chmod 600 .env setzen. Nur für lokale Entwicklung ist HTTP freigegeben. Die Adresse im Browser muss exakt PUBLIC_ORIGIN entsprechen. Nur das Frontend wird veröffentlicht.
 
 Der erste Start erstellt ADMIN_USER (Standard admin) mit ADMIN_PASSWORD. Den Zugang sicher im Passwortmanager hinterlegen, nach dem Smoke-Test ADMIN_PASSWORD aus .env entfernen und mit `docker compose up -d --no-deps backend` den Container neu erstellen. Änderungen der Variablen setzen kein Passwort zurück. Der Smoke-Test benötigt das aktuelle Passwort und verbraucht zwei Loginversuche. Der Login-Limiter erlaubt pro ermittelter Client-IP fünf Versuche und gibt alle zehn Sekunden einen weiteren frei. Am TLS-Proxy zusätzlich pro Client begrenzen.
 
@@ -59,7 +59,7 @@ Die lokalen Ports 5432 und 7700 sind nur an Loopback gebunden. GET /api/health e
 - APPDATA z. B. /mnt/user/appdata/nocturne und MEDIA_PATH z. B. /mnt/user/media. config und Medien schreibgeschützt einbinden. cache vorab für die gewählte UID/GID beschreibbar machen. PG-Daten lokal auf einem für PostgreSQL geeigneten Dateisystem halten. Vor Updates Datenbank und Konfiguration sichern.
 - Bei Unraid z. B. PUID=99 und PGID=100 mit --user=99:100 für beide App-Container setzen. Falls ein Template das Backend als root startet, wechselt der Entrypoint per gosu zu den explizit gesetzten IDs. Dafür SETUID und SETGID zulassen. Der Standardpfad über --user benötigt keine Capabilities.
 - Für externen Betrieb PUBLIC_ORIGIN auf die vollständige HTTPS-Origin ohne abschließenden Slash setzen, ALLOW_HTTP=false, ORIGIN im Frontend identisch. API_ORIGIN=http://backend:8080. BIND_ADDRESS nur bei Bedarf für einen externen Reverse Proxy anpassen. Proxy muss Origin erhalten und TLS terminieren. Datenbank-URL aus Compose nur im privaten lokalen Netz verwenden.
-- Optional NVIDIA-Treiber und Container Toolkit installieren, dem Backend --runtime=nvidia sowie NVIDIA_VISIBLE_DEVICES mit Geräte-UUID und NVIDIA_DRIVER_CAPABILITIES=compute,video,utility geben. Ohne GPU bleibt der Standard void. TRANSCODER_HWACCEL=auto oder nvenc testet beim Start einen echten Encode und fällt bei fehlender GPU auf libx264 zurück. Mit cpu lässt sich die GPU deaktivieren. Das Backend protokolliert das Testergebnis beim Start.
+- Optional NVIDIA-Treiber und Container Toolkit installieren, dem Backend --runtime=nvidia sowie NVIDIA_VISIBLE_DEVICES mit Geräte-UUID und NVIDIA_DRIVER_CAPABILITIES=compute,video,utility geben. Ohne GPU bleibt der Standard void. TRANSCODER_HWACCEL=auto oder nvenc testet beim Start einen echten Encode und fällt bei fehlender GPU auf libx264 zurück. Standard ist TRANSCODER_HWACCEL=cpu. Für NVIDIA mit Compose zuerst TRANSCODER_HWACCEL=nvenc und NVIDIA_VISIBLE_DEVICES mit Geräte-UUID setzen, dann `docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d --build --wait` starten. Ohne installierte NVIDIA-Runtime das Overlay weglassen. Das Backend protokolliert das Testergebnis beim Start.
 - Für bis zu acht HLS-Sitzungen ausreichend Platz in /appdata/cache/transcode vorsehen. Der Ordner gehört exklusiv einer Backend-Instanz. Nach drei Minuten Inaktivität läuft eine Sitzung ab. /appdata/cache/trickplay enthält wiederverwendbare Vorschauen. Ein Admin kann über POST /api/admin/trickplay?id=123 mit Sitzung und Origin die Vorschau einer Szene erneuern. /media bleibt schreibgeschützt.
 
 ## Whisparr v3
@@ -67,6 +67,12 @@ Die lokalen Ports 5432 und 7700 sind nur an Loopback gebunden. GET /api/health e
 Neue Installationen erhalten ENCRYPTION_KEY über init-env.mjs. Für bestehende Installationen einmalig einen eigenen 32-Byte-Schlüssel mit `openssl rand -hex 32` erzeugen und sicher als ENCRYPTION_KEY in deploy/.env hinterlegen. Vorhandene Schlüssel nicht ersetzen. Getrennt von der Datenbank sichern. Ohne den ursprünglichen Schlüssel lassen sich gespeicherte API-Keys nicht entschlüsseln.
 
 Das Backend braucht Leserechte für /media und Schreibrechte für /appdata/cache/images unter der gewählten PUID/PGID. Nach einem Update beide App-Container neu bauen. Instanz unter Administration → Whisparr anlegen, den nur einmal ausgegebenen Webhook-Token sicher speichern und den ersten Sync auslösen. In Whisparr einen JSON-Webhook für Import, Upgrade, Rename und Movie File Delete an die öffentliche Nocturne-Adresse mit Pfad /api/webhooks/whisparr und Header X-Webhook-Token einrichten. Die genauen JSON-Formate stehen in Abschnitt 8 der SPEC.md.
+
+## Bibliothek und Suche
+
+**Administration → System** zeigt den aktuellen oder letzten manuellen Auftrag bis zum Backend-Neustart. „Bibliothek scannen“ prüft alle Whisparr-Instanzen einschließlich Fotoordnern. Der Full-Sync unter Whisparr prüft eine Instanz. „Meilisearch neu indizieren“ baut nur die Suchindizes neu auf. Für ein konsistentes Abbild nach einem Import dessen Abschluss abwarten. Die automatische Suche übernimmt spätere Katalogänderungen.
+
+Verbindungsvariablen für Einzelcontainer sind DATABASE_URL, MEILI_URL und MEILI_API_KEY im Backend sowie API_ORIGIN und ORIGIN im Frontend. Compose leitet sie aus den internen Dienstnamen und der .env ab. Die [Variablentabelle](../README.md#einstellungen-in-deployenv) beschreibt die Host-Optionen. Whisparr-URLs, API-Keys und Pfadzuordnungen werden über das Admin-Formular gespeichert.
 
 ## Suche und Integrationstest
 

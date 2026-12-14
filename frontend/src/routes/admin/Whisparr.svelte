@@ -20,6 +20,12 @@
   const status = resource<{
     running: boolean;
     queued: number;
+    scan: {
+      finished_at?: string;
+      processed: number;
+      failed: number;
+      running: boolean;
+    };
     processed: number;
     failed: number;
     error?: string;
@@ -133,8 +139,15 @@
       </button>
     </div>
   {/each}
+  {#if status.data?.scan.finished_at && !status.data.scan.running}
+    <p>
+      Letzter Scan · {new Date(status.data.scan.finished_at).toLocaleString(
+        'de-DE',
+      )} · {status.data.scan.processed} verarbeitet · {status.data.scan.failed} Fehler
+    </p>
+  {/if}
   {#if status.data}<p class="muted">
-      {status.data.running ? 'Import läuft' : 'Leerlauf'} · {status.data
+      {status.data.running ? 'Import läuft' : 'Letzter Auftrag'} · {status.data
         .processed} verarbeitet · {status.data.queued} ausstehend · {status.data
         .failed} Fehler
     </p>

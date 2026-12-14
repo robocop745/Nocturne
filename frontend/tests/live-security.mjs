@@ -1,5 +1,5 @@
 // Run only from TestSecurity against its disposable user and isolated Go router.
-import { chromium } from 'playwright';
+import { chromium } from '@playwright/test';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { createHmac } from 'node:crypto';

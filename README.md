@@ -1,1 +1,102 @@
 # Nocturne
+
+Nocturne ist eine selbst gehostete Streaming- und Fotogalerie-Plattform für **Whisparr v3 (Eros)** und StashDB-Metadaten. Wie bei Jellyfin oder Plex greifen mehrere Benutzer über den Browser auf eine gemeinsame Mediathek zu. Whisparr liefert den Katalog, Nocturne liest die zugehörigen Medien direkt vom Datenträger. Die Anwendung besteht aus Go und SvelteKit mit TypeScript, PostgreSQL 17 und Meilisearch. PHP ist nicht erforderlich.
+
+## Was kann Nocturne?
+
+- **Bibliothek und Suche** – Szenen nach Performern, Studios, Kategorien und Auflösung durchsuchen. Tags einschließen oder ausschließen und über AND oder OR kombinieren. Facetten zeigen die Trefferzahlen.
+- **Fotos** – Neben einer Videodatei erkennt der Scan die Ordner `Pictures`, `Photos`, `Images` und `Gallery`, unabhängig von der Großschreibung. Die Galerie bietet WebP-Vorschauen, eine Vollbildansicht und den Download des Originals.
+- **Video** – Direct Play für kompatible MP4-Dateien, HLS-Remux für H.264 mit ungeeignetem Container oder Tonformat und H.264-Transcoding für HEVC/H.265 oder eine gewählte Qualitätsstufe. Trickplay zeigt beim Spulen Vorschaubilder.
+- **Konten und Rechte** – Persönliche Favoriten, Bewertungen, Verlauf und eigene Tags. Rollen und Tag-Regeln steuern den Zugriff. TOTP mit einmaligen Wiederherstellungscodes kann für Admins oder alle Konten verpflichtend sein.
+
+## Schnellstart mit Docker Compose
+
+Du brauchst Docker mit Compose v2 und einen ausgecheckten Projektordner. Die Standardinstallation läuft auf der CPU. Für den ersten Import benötigst du eine erreichbare Whisparr-v3-Instanz mit API-Key und Lesezugriff auf deren Medien.
+
+1. Im Projektordner die lokale Konfiguration erzeugen. Der Generator verwendet Node.js 24 und überschreibt keine vorhandene Datei. Ohne lokales Node.js funktioniert alternativ der unten gezeigte Docker-Befehl.
+
+   ```sh
+   cd deploy
+   node init-env.mjs
+   mkdir -p appdata/config appdata/cache appdata/media
+   ```
+
+   Alternative für den Schritt `node init-env.mjs` im Ordner `deploy`
+
+   ```sh
+   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work node:24-alpine node init-env.mjs
+   ```
+
+2. In `deploy/.env` den absoluten Hostpfad für `MEDIA_PATH` eintragen. `PUID` und `PGID` müssen den Medienordner lesen und den Cache beschreiben können. Sichere das generierte `ADMIN_PASSWORD` und den `ENCRYPTION_KEY` im Passwortmanager. Den Schlüssel dauerhaft behalten, auch bei Updates.
+3. Aus dem Ordner `deploy` starten und die vier Healthchecks abwarten.
+
+   ```sh
+   docker compose up -d --build --wait
+   docker compose ps
+   ```
+
+4. Auf dem Docker-Host [http://localhost:3000](http://localhost:3000) öffnen und als `admin` mit dem gespeicherten Passwort anmelden. Danach `ADMIN_PASSWORD` aus der Datei entfernen und `docker compose up -d --no-deps backend` ausführen. Richte unter **Profil** die Zwei-Faktor-Authentifizierung ein und sichere die zehn Wiederherstellungscodes.
+5. Unter **Administration → Whisparr → Instanz anlegen** die aus dem Backend erreichbare URL und den API-Key eintragen. Ein Beispiel für die Pfadzuordnung steht unten. Verbindung testen, speichern und den einmal angezeigten Webhook-Token sichern.
+6. Unter **Administration → System → Bibliothek scannen** den ersten Import starten. Die Seite aktualisiert Status, Zähler und Zeitpunkte alle drei Sekunden. Nach dem Import erscheinen die Szenen in der Bibliothek. Trickplay läuft im Hintergrund weiter.
+
+### Beispiel für die Pfadzuordnung
+
+| Sicht | Pfad derselben Datei |
+| --- | --- |
+| Host mit `MEDIA_PATH=/srv/videos` | `/srv/videos/Studio/Film/movie.mkv` |
+| Whisparr | `/data/media/Studio/Film/movie.mkv` |
+| Nocturne | `/media/Studio/Film/movie.mkv` |
+
+Trage im Formular **Whisparr-Pfad** `/data/media` und **Nocturne-Pfad** `/media` ein. Fotos in `/srv/videos/Studio/Film/Pictures/` gehören damit zur Szene. Das Medienvolume bleibt schreibgeschützt. Der Scan verarbeitet die von Whisparr gemeldeten Einträge mit Datei. Lose Videos außerhalb dieses Katalogs werden nicht importiert.
+
+### Scan oder Reindex?
+
+**Bibliothek scannen** synchronisiert alle konfigurierten Instanzen und prüft Videos und Fotoordner erneut. **Full-Sync** im Whisparr-Reiter beschränkt den Lauf auf eine Instanz. Für laufende Änderungen den JSON-Webhook mit der kopierten URL und dem Header `X-Webhook-Token` einrichten.
+
+**Meilisearch neu indizieren** baut die Suche aus PostgreSQL auf. Nutze das nach einer Wiederherstellung oder bei einem beschädigten Index. Nach einem normalen Scan aktualisiert sich die Suche automatisch. Beide Statusanzeigen bleiben bis zum nächsten Lauf oder Backend-Neustart erhalten.
+
+## Einstellungen in deploy/.env
+
+| Variable | Standard und Wirkung |
+| --- | --- |
+| `MEDIA_PATH`, `APPDATA` | `./appdata/media` und `./appdata` relativ zu deploy. Cache unter `APPDATA/cache`, Konfiguration unter `APPDATA/config` |
+| `PUID`, `PGID` | Jeweils 1000, auf Unraid oft 99 und 100 |
+| `POSTGRES_PASSWORD`, `MEILI_MASTER_KEY` | Vom Generator unabhängig erzeugt. Compose verbindet die internen Dienste. Optional ersetzt `MEILI_API_KEY` den Master-Key für das Backend |
+| `ENCRYPTION_KEY` | 32 zufällige Bytes als Hex für Whisparr-Schlüssel und TOTP. Getrennt von der Datenbank sichern |
+| `ADMIN_USER`, `ADMIN_PASSWORD` | `admin` und generiertes Erstpasswort, nur beim ersten Start mit leerer Benutzertabelle |
+| `PUBLIC_ORIGIN`, `BIND_ADDRESS`, `ALLOW_HTTP` | Lokal `http://localhost:3000`, `127.0.0.1`, `true`. Für externen Betrieb HTTPS-Origin ohne abschließenden Slash, TLS-Proxy und `ALLOW_HTTP=false` verwenden |
+| `TRUSTED_PROXIES` | Compose vertraut Loopback und der Frontend-IP `172.30.96.3/32`. Nur konkrete Proxy-CIDRs ergänzen. Das Subnetz `172.30.96.0/28` muss frei sein |
+| `REQUIRE_2FA_FOR_ADMINS`, `REQUIRE_2FA_ALL` | Beide `false`. Mit `true` die Einrichtung beim Login erzwingen |
+| `TRANSCODER_HWACCEL` | `cpu` verwendet libx264. `auto` oder `nvenc` prüft NVIDIA mit einem Test-Encode und fällt bei fehlendem GPU-Zugriff auf CPU zurück |
+| `NVIDIA_VISIBLE_DEVICES` | Nur für das optionale NVIDIA-Overlay. GPU-UUID aus `nvidia-smi -L` |
+
+### HEVC und optionales NVIDIA-NVENC
+
+HEVC Main und Main 10 werden als Quellen unterstützt. Für Browser liefert Nocturne H.264/HLS in 8 Bit mit 4:2:0-Farbabtastung. Markierte PQ- und HLG-Quellen werden mit FFmpeg für SDR aufbereitet. Eine HEVC-Ausgabe ist nicht vorgesehen, weil die Unterstützung je nach Browser, Betriebssystem und Decoder variiert.
+
+Für NVIDIA zuerst Treiber und NVIDIA Container Toolkit installieren, in der Datei `TRANSCODER_HWACCEL=nvenc` sowie die GPU-UUID setzen und aus `deploy` starten.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d --build --wait
+```
+
+Das Overlay setzt eine installierte NVIDIA-Runtime voraus. Auf CPU-Hosts nur die normale Compose-Datei verwenden.
+
+## Weitere Anleitungen
+
+- [Unraid mit DockerMan-Templates, Webhook und Backups](deploy/unraid/README.md)
+- [Lokale Entwicklung, Reverse Proxy und Integrationstests](deploy/README.md)
+- [Architektur und API-Vertrag](SPEC.md)
+
+Für die Frontend-Entwicklung mit Node.js 24 und npm 11 ab Projektwurzel
+
+```sh
+cd frontend
+npm ci
+npm run check
+npm run build
+npm run browser:install
+npm test
+```
+
+Die Browsertests benötigen FFmpeg. Mit `CHROMIUM_PATH=/usr/bin/chromium npm test` kann ein installiertes Chromium den Download ersetzen.

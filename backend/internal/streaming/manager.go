@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
@@ -102,11 +103,20 @@ func (m *Manager) Start(client string, s Source, q string, offset float64) (stri
 }
 func (m *Manager) run(ctx context.Context, j *job, s Source, q string, offset float64) {
 	defer close(j.done)
+	transfer := hdrTransfer(ctx, m.root, s)
 	encoders := []string{"cpu"}
 	if s.Mode(q) == "remux" {
 		encoders = []string{"copy"}
 	} else if m.gpu {
 		encoders = []string{"cuda", "nvenc", "cpu"}
+	}
+	if transfer != "" {
+		// Use software decoding for the floating-point filters. Keep a plain
+		// CPU attempt for installations without libzimg or the tonemap filter.
+		encoders = []string{"cpu-hdr", "cpu"}
+		if m.gpu {
+			encoders = append([]string{"nvenc-hdr"}, encoders...)
+		}
 	}
 	for _, enc := range encoders {
 		if ctx.Err() != nil {
@@ -120,7 +130,12 @@ func (m *Manager) run(ctx context.Context, j *job, s Source, q string, offset fl
 		if e != nil {
 			return
 		}
-		cmd := exec.CommandContext(ctx, "ffmpeg", args(q, enc, offset)...)
+		encoder, hdr := strings.CutSuffix(enc, "-hdr")
+		trc := ""
+		if hdr {
+			trc = transfer
+		}
+		cmd := exec.CommandContext(ctx, "ffmpeg", args(q, encoder, offset, trc)...)
 		cmd.Dir = dir
 		cmd.ExtraFiles = []*os.File{f}
 		e = cmd.Start()
@@ -164,7 +179,7 @@ func (m *Manager) Encoder(ctx context.Context, client, id string, scene int64) (
 	if e != nil {
 		return "", e
 	}
-	if filepath.Base(dir) == "cpu" {
+	if strings.HasPrefix(filepath.Base(dir), "cpu") {
 		return "cpu", nil
 	}
 	return "nvenc", nil
@@ -233,7 +248,7 @@ func (m *Manager) Status() []Activity {
 		case <-j.ready:
 			if j.mode == "transcode" {
 				a.Encoder = "nvenc"
-				if filepath.Base(j.published) == "cpu" {
+				if strings.HasPrefix(filepath.Base(j.published), "cpu") {
 					a.Encoder = "cpu"
 				}
 			}

@@ -1,20 +1,17 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"github.com/go-chi/chi/v5"
 	"io"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 )
 
 func (s *server) writeRoutes(router chi.Router) {
-	router.Post("/api/admin/search/reindex", func(w http.ResponseWriter, r *http.Request) {
+	reindex := func(w http.ResponseWriter, r *http.Request) {
 		u, e := s.current(r)
 		if e != nil {
 			w.WriteHeader(401)
@@ -24,15 +21,18 @@ func (s *server) writeRoutes(router chi.Router) {
 			w.WriteHeader(403)
 			return
 		}
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-			defer cancel()
-			if err := s.index.Sync(ctx, true); err != nil {
-				log.Printf("reindex: %v", err)
-			}
-		}()
+		if r.Method == "GET" {
+			respond(w, 200, s.index.Status())
+			return
+		}
+		if !s.index.StartReindex(s.ctx) {
+			w.WriteHeader(409)
+			return
+		}
 		w.WriteHeader(202)
-	})
+	}
+	router.Post("/api/admin/search/reindex", reindex)
+	router.Get("/api/admin/search/status", reindex)
 	for _, action := range []string{"tags", "interaction"} {
 		router.Post("/api/scenes/{id}/"+action, func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()

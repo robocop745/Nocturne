@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSearchIntegration(t *testing.T) {
@@ -70,7 +71,7 @@ func TestSearchIntegration(t *testing.T) {
 	if e := idx.Sync(ctx, true); e != nil {
 		t.Fatal(e)
 	}
-	s := &server{db: pool, index: idx}
+	s := &server{ctx: ctx, db: pool, index: idx}
 	router := chi.NewRouter()
 	s.photoRoutes(router, nil)
 	call := func(path, body string, status int) string {
@@ -129,6 +130,7 @@ func TestSearchIntegration(t *testing.T) {
 	call(fmt.Sprintf("scenes/%d", hidden), "", 404)
 	call(fmt.Sprintf("performers/%d", hp), "", 404)
 	call("admin/search/reindex", "{}", 403)
+	call("admin/search/status", "", 403)
 	call("search?tag=1%20OR%202", "", 400)
 	scene := fmt.Sprintf("scenes/%d", sid)
 	call(scene+"/interaction", `{"favorite":true,"rating":4}`, 204)
@@ -143,6 +145,31 @@ func TestSearchIntegration(t *testing.T) {
 	check(fmt.Sprintf("tag=%d", private.ID), 1)
 	restricted := cookie
 	cookie = admin
+	call("admin/search/reindex", "{}", 202)
+	call("admin/search/reindex", "{}", 409)
+	var status search.ReindexStatus
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); {
+		if json.Unmarshal([]byte(call("admin/search/status", "", 200)), &status) != nil {
+			t.Fatal("invalid reindex status")
+		}
+		if !status.Running {
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if status.Running || status.Stage != "done" || status.Processed < 4 || status.Started == nil || status.Finished == nil || status.Error != "" {
+		t.Fatal(status)
+	}
+	broken := search.New(pool, url, "invalid-key")
+	s.index = broken
+	call("admin/search/reindex", "{}", 202)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline) && broken.Status().Running; {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if broken.Status().Error == "" || broken.Status().Finished == nil {
+		t.Fatal("failure not reported")
+	}
+	s.index = idx
 	if strings.Contains(call("search", "", 200), "Private") {
 		t.Fatal("private tag leaked")
 	}

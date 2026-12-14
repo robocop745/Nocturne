@@ -24,7 +24,7 @@ func Load() (Config, error) {
 	c.Hardware = os.Getenv("TRANSCODER_HWACCEL")
 	switch c.Hardware {
 	case "":
-		c.Hardware = "auto"
+		c.Hardware = "cpu"
 	case "cpu", "nvenc", "auto":
 	default:
 		return c, errors.New("invalid TRANSCODER_HWACCEL")

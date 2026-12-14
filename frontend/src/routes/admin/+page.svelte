@@ -3,6 +3,7 @@
   import { api, post } from '$lib/catalog';
   import { resource } from '$lib/resource.svelte';
   import Status from '$lib/Status.svelte';
+  import JobPanel from './JobPanel.svelte';
   import Accounts from './Accounts.svelte';
   import Whisparr from './Whisparr.svelte';
   let tab = $state('System'),
@@ -126,16 +127,13 @@
         </div>
       {:else}<p>Keine aktiven Übertragungen</p>{/each}
     </section>
+    <div class="pair">
+      <JobPanel scan={true} />
+      <JobPanel scan={false} />
+    </div>
     <section class="panel">
       <h2>Wartung</h2>
       <div class="actions">
-        <button
-          class="soft"
-          disabled={busy}
-          onclick={() => start('search/reindex')}
-        >
-          Meilisearch neu indizieren
-        </button>
         <button
           class="soft"
           disabled={busy || system?.maintenance}

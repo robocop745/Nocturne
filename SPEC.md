@@ -26,7 +26,7 @@ Die ausführbare Definition liegt in backend/migrations/001_init.up.sql, backend
 
 ## 3. Suche
 
-PostgreSQL bleibt maßgeblich. Der Go-Prozess initialisiert scenes und performers mit Primärschlüssel id. Ein Neuaufbau schreibt in scenes_rebuild und performers_rebuild, wartet auf die Meilisearch-Tasks und tauscht beide Indizes atomar. POST /api/admin/search/reindex erfordert eine Admin-Sitzung und den korrekten Origin-Header. 202 bestätigt den Start. Fehler werden serverseitig protokolliert.
+PostgreSQL bleibt maßgeblich. Der Go-Prozess initialisiert scenes und performers mit Primärschlüssel id. Ein Neuaufbau schreibt in scenes_rebuild und performers_rebuild, wartet auf die Meilisearch-Tasks und tauscht beide Indizes atomar. POST /api/admin/search/reindex erfordert eine Admin-Sitzung und den korrekten Origin-Header. 202 bestätigt den Start, 409 lehnt einen zweiten gleichzeitigen Auftrag ab. GET /api/admin/search/status liefert running, stage, processed, optionale UTC-Zeitpunkte started_at und finished_at sowie ggf. error. Die Stufen waiting, scenes, performers, swap und done unterscheiden Wartezeit, Dokumentübertragung und Indexwechsel. Der Zähler steigt nach bestätigten Meilisearch-Batches. Erst nach erfolgreichem Indexwechsel ist der Lauf abgeschlossen. Bei einem Fehler bleiben die letzte Stufe und ein Hinweis zur Fehlersuche sichtbar. Die Statusabfrage wartet nicht auf die Schreibsperre des Indexers. Automatische Änderungen überschreiben diesen manuellen Status nicht.
 
 - searchableAttributes für scenes in Rangfolge title, performer_names, performer_aliases, studio_name, parent_studio_name, tags, description. performers durchsucht name und aliases.
 - filterableAttributes für scenes sind id, tag_ids, tags, whisparr_tag_ids, custom_ids, performer_ids, studio_id, parent_studio_id, release_year, resolution_tier, video_codec, has_pictures und duration_minutes. Lokale Tag-IDs trennen StashDB, Whisparr und private Zuordnungen. Nur die numerischen IDs privater Labels werden für Facetten indexiert. Namen privater Tags, Eigentümer, Sitzungen, Pfade und Verlauf bleiben außerhalb des Index.
@@ -45,7 +45,9 @@ Der Player fordert pro Tab eine Variante an. Die beim Import ermittelten Streamd
 | Original, H.264 mit anderem Container oder Tonformat | HLS-Remux mit Videokopie und AAC-Stereo. ffprobe sucht den vorherigen Keyframe, der Player überspringt die Restzeit. |
 | Anderer Videocodec oder explizit 1080p, 720p, 480p | HLS mit H.264 und AAC. FFmpeg erhält die absolute Startzeit per `-ss` vor `-i`. Original behält die Quellhöhe auf gerade Pixel gerundet. |
 
-Bei `TRANSCODER_HWACCEL=auto` oder `nvenc` prüft ein echter Encode beim Start den Treiberzugriff. FFmpeg versucht CUDA-Decoding mit scale_cuda und h264_nvenc, danach Software-Decoding mit NVENC und schließlich libx264 mit veryfast. Bei `cpu` entfällt der GPU-Test. Ein Wechsel ist nur vor Veröffentlichung der ersten Playlist möglich, damit Initialisierung und Fragmente dieselbe Spur beschreiben. Safari nutzt natives HLS, andere MSE-Clients hls.js.
+Standard in Go, Compose und Unraid ist `TRANSCODER_HWACCEL=cpu` mit libx264. Die CPU-Konfiguration benötigt weder eine GPU noch eine NVIDIA-Runtime. Das optionale Compose-Overlay docker-compose.nvidia.yml setzt eine installierte NVIDIA-Runtime und NVIDIA_VISIBLE_DEVICES mit Geräte-UUID voraus. Bei `TRANSCODER_HWACCEL=auto` oder `nvenc` prüft ein echter Encode beim Start den Treiberzugriff. FFmpeg versucht CUDA-Decoding mit scale_cuda und h264_nvenc, danach Software-Decoding mit NVENC und schließlich libx264 mit veryfast. Bei `cpu` entfällt der GPU-Test. Ein Wechsel ist nur vor Veröffentlichung der ersten Playlist möglich, damit Initialisierung und Fragmente dieselbe Spur beschreiben. Safari nutzt natives HLS, andere MSE-Clients hls.js.
+
+HEVC/H.265 Main und Main 10 werden auch bei Originalqualität als H.264/HLS ausgeliefert. Eine HEVC-Zieloption wäre ohne verlässliche Client-Aushandlung nicht durchgängig abspielbar. ffprobe prüft die Transferfunktion der Videospur. Bei SDR bleibt 10 Bit eine reine Frage der Quantisierung. Bei PQ oder HLG nimmt die Pipeline BT.2020 an und rechnet mit zscale und tonemap in linearer Gleitkommadarstellung nach BT.709 SDR um. Das Ergebnis ist 8-Bit-YUV 4:2:0 mit begrenztem Wertebereich. Für HDR übernimmt die CPU Decodierung und Filter, optional übernimmt NVENC die Kodierung. Fehlen die HDR-Filter, bleibt die normale CPU-Konvertierung verfügbar. Ohne korrekte HDR-Kennzeichnung oder Tone-Mapping kann die Farbdarstellung abweichen.
 
 Unter `/api/media/video/{id}/{client}/{job}/` liefert der Server eine wachsende EVENT-Playlist `index.m3u8`, `init.mp4` und `segN.m4s`. Die Zielsegmentdauer beträgt vier Sekunden, beim Remux bestimmen vorhandene Keyframes die Grenzen. Der Manager hält maximal acht HLS-Sitzungen. Ein neuer Abruf derselben Kombination aus Sitzung und Tab beendet den bisherigen Prozess. Nach drei Minuten ohne Asset-Abruf räumt der Server die Sitzung auf. Unter `/appdata/cache/transcode` löscht er Sitzungsordner erst nach Prozessende und verwaiste Ordner beim Neustart. Das Volume muss Platz für die restliche Laufzeit aktiver Streams bieten.
 
@@ -110,17 +112,17 @@ Alle Pfade relativ zu /api. Die TypeScript-Typen in frontend/src/lib/catalog.ts 
 
 Die Installation benötigt HTTPS oder localhost. Android nutzt das Manifest, iOS das Apple-Touch-Icon und den Standalone-Modus. Der Service Worker speichert ausschließlich Build-Dateien und öffentliche statische Ressourcen. Offline-Navigation zeigt eine eigene Hinweisseite. API-Antworten, persönliche HTML-Seiten und Medien bleiben außerhalb des Caches.
 
-Ab frontend mit Node 24, Chromium und FFmpeg mit libx264 und WebP-Unterstützung:
+Ab frontend mit Node 24, npm 11, Chromium und FFmpeg mit libx264 und WebP-Unterstützung. Die HEVC-Integration verwendet zusätzlich libx265 für Testquellen sowie zscale und tonemap.
 
 ```sh
 npm ci
 npm run check
 npm run build
-npx playwright install chromium
+npm run browser:install
 npm test
 ```
 
-Alternativ CHROMIUM_PATH auf ein vorhandenes Chromium setzen und den Browser-Download auslassen. Playwright startet den Produktionsbuild und einen separaten Testserver auf Loopback-Ports 4186/4187. Der Server erzeugt ein synthetisches Testvideo per FFmpeg und simuliert API-Antworten einschließlich der Startzeit eines Transcodes. Diese Tests prüfen die Client-Integration. Der zusätzliche Test mit TEST_LIVE_PLAYER=1 in backend/test-import.sh nutzt den gebauten SvelteKit-Proxy, Chromium, das Go-Backend und echtes FFmpeg. Er prüft Direct Play, Timeline-Vorschau, CPU-HLS, Seeking und Foto-Download. Die Go-Integration prüft außerdem PostgreSQL, Meilisearch, Range und nachträgliche RBAC-Sperren. Die Hardwareabnahme mit NVIDIA und Safari auf iOS steht aus.
+Alternativ CHROMIUM_PATH auf ein vorhandenes Chromium setzen und den Browser-Download auslassen. Playwright startet den Produktionsbuild und einen separaten Testserver auf Loopback-Ports 4186/4187. Der Server erzeugt ein synthetisches Testvideo per FFmpeg und simuliert API-Antworten einschließlich der Startzeit eines Transcodes. Diese Tests prüfen die Client-Integration. Der zusätzliche Test mit TEST_LIVE_PLAYER=1 in backend/test-import.sh nutzt den gebauten SvelteKit-Proxy, Chromium, das Go-Backend und echtes FFmpeg. Er prüft Direct Play, Timeline-Vorschau, CPU-HLS, Seeking und Foto-Download sowie mit TEST_MEILI_URL Scan und Reindex im Admin-Dashboard. Die Go-Integration prüft außerdem PostgreSQL, Meilisearch, Range und nachträgliche RBAC-Sperren. Die Hardwareabnahme mit NVIDIA und Safari auf iOS steht aus.
 
 ## 8. Phase 2 – Eros-Import und Fotos
 
@@ -136,8 +138,9 @@ Alle Admin-Routen erfordern eine gültige Admin-Sitzung, bei Änderungen zusätz
 | DELETE /api/admin/whisparr?id=1 | 204. Löscht Instanz und zugehörige Szenen einschließlich Verknüpfungen und Verlauf aus PostgreSQL. Die Medien bleiben erhalten |
 | POST /api/admin/whisparr/test | JSON mit id oder neuen Zugangsdaten, 204 bei Erfolg, sonst 502 bei fehlgeschlagenem Verbindungstest |
 | POST /api/admin/whisparr/rotate | JSON mit id. 200 mit einmaligem webhook_token, der bisherige Token erlischt sofort |
+| POST /api/admin/whisparr/scan | 202 für alle konfigurierten Instanzen in ID-Reihenfolge, 422 ohne Instanzen, 409 bei belegtem Worker |
 | POST /api/admin/whisparr/sync | JSON mit id, 202 für asynchronen Vollimport, 409 während eines laufenden Jobs |
-| GET /api/admin/whisparr/status | 200 mit running, queued, processed, failed und optional error für den letzten Durchlauf einschließlich nachfolgender Events |
+| GET /api/admin/whisparr/status | 200 mit running, queued, processed, failed und optional error für den letzten Durchlauf einschließlich nachfolgender Events sowie scan für den letzten manuellen Lauf |
 | POST /api/webhooks/whisparr | JSON mit eventType, movie.id und ggf. movieFile.id sowie deleteReason. Authentifizierung über X-Webhook-Token statt Sitzung. Test liefert 204, akzeptierte Jobs 202 |
 
 Beispiel für die Instanzkonfiguration (api_key durch den echten Schlüssel ersetzen):
@@ -147,6 +150,10 @@ Beispiel für die Instanzkonfiguration (api_key durch den echten Schlüssel erse
 ```
 
 Der längste passende Verzeichnisprefix gewinnt. Ohne Mapping müssen die gelieferten Pfade bereits unter /media liegen. Admin-Ziele sind vertrauenswürdige interne Dienste. Die API folgt keinen Redirects. Nur Anfragen an dieselbe Origin erhalten den API-Key. Externe Cover werden nur über HTTPS von stashdb.org und Subdomains geladen.
+
+### Status im WebUI
+
+Administration → System bietet den Bibliotheks-Scan und den Reindex getrennt an. Im sichtbaren Tab werden beide Statuswerte alle drei Sekunden abgefragt. Der einzelne Full-Sync unter Whisparr und der Bibliotheks-Scan verwenden dieselbe Importpipeline einschließlich ffprobe und Fotoordnern. scan enthält running, instances, completed, processed, failed, optional started_at, finished_at und error. completed zählt geprüfte Instanzen, processed erfolgreich importierte Szenen und failed fehlgeschlagene Szenen oder Instanzabrufe. Die Prüfung weiterer Instanzen läuft nach einem Fehler weiter. Nachfolgende Webhooks überschreiben scan nicht. Beide manuellen Statuswerte liegen im Arbeitsspeicher und gehen beim Backend-Neustart verloren.
 
 ### Verarbeitung und Konsistenz
 

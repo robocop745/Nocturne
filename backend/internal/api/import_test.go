@@ -70,7 +70,7 @@ func TestWhisparr(t *testing.T) {
 	worker := &whisparr.Worker{DB: pool, Root: root, Cache: imaging.Cache(t.TempDir()), Vault: v}
 	router := chi.NewRouter()
 	ctxVideo, stopVideo := context.WithCancel(t.Context())
-	s := &server{db: pool, streams: streaming.New(ctxVideo, root, t.TempDir(), false, time.Minute), previews: trickplay.New(ctxVideo, pool, root, t.TempDir())}
+	s := &server{ctx: ctxVideo, db: pool, streams: streaming.New(ctxVideo, root, t.TempDir(), false, time.Minute), previews: trickplay.New(ctxVideo, pool, root, t.TempDir())}
 	defer stopVideo()
 	worker.Preview = func(id int64) { s.previews.Queue(id, false) }
 	if endpoint := os.Getenv("TEST_MEILI_URL"); endpoint != "" {
@@ -112,6 +112,7 @@ func TestWhisparr(t *testing.T) {
 	const base = "/api/admin/whisparr"
 	const hook = "/api/webhooks/whisparr"
 	call("POST", hook, "{}", 401)
+	call("POST", base+"/scan", "{}", 422)
 	data := call("POST", base, fmt.Sprintf(`{"url":%q,"api_key":"secret","mappings":[{"from":"/data","to":"/media"}]}`, mock.URL), 201)
 	var created struct {
 		Instance whisparr.Instance
@@ -144,6 +145,24 @@ func TestWhisparr(t *testing.T) {
 	if worker.Status().Processed != 1 {
 		t.Fatal(worker.Status())
 	}
+	// A missing instance must not prevent the remaining library from importing.
+	if !worker.Scan([]int64{-1, id}) {
+		t.Fatal("scan not accepted")
+	}
+	call("POST", base+"/scan", "{}", 409)
+	for deadline := time.Now().Add(20 * time.Second); worker.Status().Running && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	var partial whisparr.Status
+	if json.Unmarshal([]byte(call("GET", base+"/status", "", 200)), &partial) != nil || partial.Scan.Running || partial.Scan.Completed != 2 || partial.Scan.Processed != 1 || partial.Scan.Failed != 1 || partial.Scan.Error == "" {
+		t.Fatal(partial)
+	}
+	call("POST", base+"/scan", "{}", 202)
+	wait()
+	last := worker.Status().Scan
+	if last.Finished == nil || last.Started == nil || last.Running || last.Completed != 1 || last.Processed != 1 || last.Failed != 0 {
+		t.Fatal(last)
+	}
 	var sid int64
 	if e = pool.QueryRow("SELECT id FROM scenes WHERE instance_id=$1 AND picture_count=2", id).Scan(&sid); e != nil {
 		t.Fatal(e)
@@ -174,6 +193,9 @@ func TestWhisparr(t *testing.T) {
 	for _, event := range []string{"Download", "Rename"} {
 		call("POST", hook, fmt.Sprintf(`{"eventType":%q,"movie":{"id":42}}`, event), 202)
 		wait()
+	}
+	if worker.Status().Scan != last {
+		t.Fatal("webhook replaced manual status")
 	}
 	scene := fmt.Sprintf("/api/scenes/%d", sid)
 	var detail struct {
@@ -263,6 +285,8 @@ func TestWhisparr(t *testing.T) {
 	call("GET", pic.Thumbnail, "", 200)
 	if os.Getenv("TEST_LIVE_PLAYER") == "1" {
 		router.Get("/api/auth/me", s.me)
+		s.adminRoutes(router)
+		router.Get("/api/health", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, obj{"postgres": true}) })
 		live := httptest.NewServer(router)
 		defer live.Close()
 		cmd := exec.CommandContext(t.Context(), "node", "tests/live-player.mjs", strings.TrimPrefix(scene, "/api"))

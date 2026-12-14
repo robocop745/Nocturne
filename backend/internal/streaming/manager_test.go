@@ -24,7 +24,7 @@ func TestMode(t *testing.T) {
 	}
 	for _, q := range []string{"480", "720", "1080"} {
 		for _, enc := range []string{"cuda", "nvenc", "cpu"} {
-			s := strings.Join(args(q, enc, 12.5), " ")
+			s := strings.Join(args(q, enc, 12.5, ""), " ")
 			if !strings.Contains(s, "-ss 12.500") || strings.Index(s, "-ss") > strings.Index(s, "-i ") || !strings.Contains(s, ":"+q) {
 				t.Fatal(s)
 			}
@@ -138,5 +138,52 @@ func TestTenBitFallback(t *testing.T) {
 	data, err := io.ReadAll(init)
 	if err != nil || !strings.Contains(string(data), "avc1") {
 		t.Fatal("expected H.264 after 10-bit conversion", err)
+	}
+}
+
+func TestHEVC(t *testing.T) {
+	encoders, err := exec.Command("ffmpeg", "-hide_banner", "-encoders").Output()
+	if err != nil || !strings.Contains(string(encoders), "libx265") {
+		t.Skip("requires FFmpeg with libx265")
+	}
+	for _, tc := range []struct{ name, pix, trc, prim, matrix string }{
+		{"main", "yuv420p", "bt709", "bt709", "bt709"},
+		{"main10", "yuv420p10le", "bt709", "bt709", "bt709"},
+		{"pq", "yuv420p10le", "smpte2084", "bt2020", "bt2020nc"},
+		{"hlg", "yuv420p10le", "arib-std-b67", "bt2020", "bt2020nc"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			cmd := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=8,format="+tc.pix, "-t", "2", "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "pools=1:frame-threads=1:colorprim="+tc.prim+":transfer="+tc.trc+":colormatrix="+tc.matrix, "-colorspace", tc.matrix, "-color_primaries", tc.prim, "-color_trc", tc.trc, filepath.Join(root, "input.mkv"))
+			if out, e := cmd.CombinedOutput(); e != nil {
+				t.Fatal(e, string(out))
+			}
+			s := Source{ID: 1, Path: "/media/input.mkv", Video: "hevc"}
+			ctx := t.Context()
+			m := New(ctx, root, t.TempDir(), false, time.Minute)
+			defer m.Stop("A")
+			job, e := m.Start("A", s, "original", 0.25)
+			if e != nil {
+				t.Fatal(e)
+			}
+			f, e := m.Asset(ctx, "A", job, 1, "index.m3u8")
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer f.Close()
+			if out, e := exec.Command("ffmpeg", "-v", "error", "-xerror", "-i", f.Name(), "-frames:v", "1", "-f", "null", "-").CombinedOutput(); e != nil {
+				t.Fatal("HLS decode failed", e, string(out))
+			}
+			cmd = exec.Command("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,pix_fmt,color_space,color_transfer,color_primaries", "-of", "default=nw=1", f.Name())
+			out, e := cmd.CombinedOutput()
+			if e != nil {
+				t.Fatal(e, string(out))
+			}
+			for _, prop := range []string{"codec_name=h264", "pix_fmt=yuv420p\n", "color_space=bt709", "color_transfer=bt709", "color_primaries=bt709"} {
+				if !strings.Contains(string(out), prop) {
+					t.Fatalf("missing %s in %s", prop, out)
+				}
+			}
+		})
 	}
 }

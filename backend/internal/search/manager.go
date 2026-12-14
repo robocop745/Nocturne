@@ -16,6 +16,8 @@ import (
 
 type object = map[string]any
 type Manager struct {
+	statusMu sync.Mutex
+	status   ReindexStatus
 	db       *sql.DB
 	url, key string
 	mu       sync.Mutex
@@ -117,6 +119,9 @@ func (m *Manager) Revision(ctx context.Context) (int64, error) {
 	return v, e
 }
 func (m *Manager) Sync(ctx context.Context, force bool) error {
+	return m.sync(ctx, force, func(string, int) {})
+}
+func (m *Manager) sync(ctx context.Context, force bool, progress func(string, int)) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	v, e := m.Revision(ctx)
@@ -138,6 +143,7 @@ func (m *Manager) Sync(ctx context.Context, force bool) error {
 	next := map[string]map[int64][32]byte{}
 	swaps := []object{}
 	for _, name := range []string{"scenes", "performers"} {
+		progress(name, 0)
 		target := name
 		if full {
 			target = name + "_rebuild"
@@ -168,6 +174,9 @@ func (m *Manager) Sync(ctx context.Context, force bool) error {
 				return nil
 			}
 			err := m.task(ctx, "POST", "/indexes/"+target+"/documents?primaryKey=id", batch)
+			if err == nil {
+				progress(name, len(batch))
+			}
 			batch = nil
 			return err
 		}
@@ -208,6 +217,7 @@ func (m *Manager) Sync(ctx context.Context, force bool) error {
 		}
 	}
 	if full {
+		progress("swap", 0)
 		if e = m.task(ctx, "POST", "/swap-indexes", swaps); e != nil {
 			return e
 		}

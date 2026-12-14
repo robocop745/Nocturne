@@ -49,7 +49,7 @@ services:
       NO_PROXY: "localhost,127.0.0.1,::1,meilisearch,whisparr"
       MEILI_API_KEY: ${MEILI_API_KEY:-${MEILI_MASTER_KEY}}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
-      TRANSCODER_HWACCEL: ${TRANSCODER_HWACCEL:-auto}
+      TRANSCODER_HWACCEL: ${TRANSCODER_HWACCEL:-cpu}
       ADMIN_USER: ${ADMIN_USER:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?required}

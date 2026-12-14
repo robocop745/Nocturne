@@ -2,9 +2,9 @@ import { env } from '$env/dynamic/private';
 import { error, type RequestHandler } from '@sveltejs/kit';
 
 const read =
-  /^(tags|admin\/(?:users|system)|admin\/whisparr(?:\/status)?|health|auth\/(?:me|sessions)|home|search|suggest|photos|(?:studios|performers)(?:\/\d+)?|scenes\/\d+(?:\/playback)?|media\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*(?:\.[a-zA-Z0-9]+)?)$/;
+  /^(tags|admin\/search\/status|admin\/(?:users|system)|admin\/whisparr(?:\/status)?|health|auth\/(?:me|sessions)|home|search|suggest|photos|(?:studios|performers)(?:\/\d+)?|scenes\/\d+(?:\/playback)?|media\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*(?:\.[a-zA-Z0-9]+)?)$/;
 const write =
-  /^(admin\/(?:trickplay|users|previews|cache)|admin\/search\/reindex|webhooks\/whisparr|admin\/whisparr(?:\/(?:test|sync|rotate))?|auth\/(?:login|logout|setup|activate|revoke)|scenes\/\d+\/(?:interaction|tags))$/;
+  /^(admin\/(?:trickplay|users|previews|cache)|admin\/search\/reindex|webhooks\/whisparr|admin\/whisparr(?:\/(?:test|sync|scan|rotate))?|auth\/(?:login|logout|setup|activate|revoke)|scenes\/\d+\/(?:interaction|tags))$/;
 
 const proxy: RequestHandler = async ({
   request,

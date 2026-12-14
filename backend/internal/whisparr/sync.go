@@ -16,12 +16,23 @@ import (
 	"time"
 )
 
+type ScanStatus struct {
+	Running   bool       `json:"running"`
+	Started   *time.Time `json:"started_at,omitempty"`
+	Finished  *time.Time `json:"finished_at,omitempty"`
+	Instances int        `json:"instances"`
+	Completed int        `json:"completed"`
+	Processed int        `json:"processed"`
+	Failed    int        `json:"failed"`
+	Error     string     `json:"error,omitempty"`
+}
 type Status struct {
-	Queued    int    `json:"queued"`
-	Running   bool   `json:"running"`
-	Processed int    `json:"processed"`
-	Failed    int    `json:"failed"`
-	Error     string `json:"error,omitempty"`
+	Scan      ScanStatus `json:"scan"`
+	Queued    int        `json:"queued"`
+	Running   bool       `json:"running"`
+	Processed int        `json:"processed"`
+	Failed    int        `json:"failed"`
+	Error     string     `json:"error,omitempty"`
 }
 type job struct {
 	instance, id, file int64
@@ -66,10 +77,34 @@ func (w *Worker) Start(instance, id, file int64, event string) bool {
 		w.state.Queued = len(w.queue)
 		return true
 	}
-	w.state = Status{Running: true}
+	w.state = Status{Running: true, Scan: w.state.Scan}
+	if id == 0 {
+		w.beginScan(1)
+	}
 	go w.drain(task)
 	return true
 }
+func (w *Worker) beginScan(n int) {
+	now := time.Now().UTC()
+	w.state.Scan = ScanStatus{Running: true, Started: &now, Instances: n}
+}
+
+// Queue the entire library atomically, before accepting subsequent webhooks.
+func (w *Worker) Scan(ids []int64) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.state.Running || len(ids) == 0 {
+		return false
+	}
+	for _, id := range ids[1:] {
+		w.queue = append(w.queue, job{instance: id})
+	}
+	w.state = Status{Running: true, Queued: len(w.queue)}
+	w.beginScan(len(ids))
+	go w.drain(job{instance: ids[0]})
+	return true
+}
+
 func (w *Worker) drain(task job) {
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Hour)
@@ -79,6 +114,19 @@ func (w *Worker) drain(task job) {
 		if err != nil {
 			w.state.Failed++
 			w.state.Error = "sync failed: check instance, credentials and metadata"
+		}
+		if task.id == 0 {
+			scan := &w.state.Scan
+			scan.Completed++
+			scan.Failed = w.state.Failed
+			if err != nil {
+				scan.Error = fmt.Sprintf("Instanz %d konnte nicht gelesen werden. Verbindung und API-Key prüfen.", task.instance)
+			}
+			if scan.Completed == scan.Instances {
+				end := time.Now().UTC()
+				scan.Finished = &end
+				scan.Running = false
+			}
 		}
 		if len(w.queue) == 0 {
 			w.state.Running = false
@@ -171,6 +219,13 @@ func (w *Worker) run(ctx context.Context, instance, id, file int64, event string
 			w.state.Error = fmt.Sprintf("movie %d: %s", m.ID, err)
 		} else {
 			w.state.Processed++
+		}
+		if id == 0 {
+			w.state.Scan.Processed = w.state.Processed
+			w.state.Scan.Failed = w.state.Failed
+			if err != nil {
+				w.state.Scan.Error = fmt.Sprintf("Instanz %d, Film %d konnte nicht importiert werden. Pfad, Leserechte und Metadaten prüfen.", instance, m.ID)
+			}
 		}
 		w.mu.Unlock()
 	}

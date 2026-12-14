@@ -1,0 +1,7 @@
+# Optional overlay. Use only on hosts with the NVIDIA Container Toolkit.
+services:
+  backend:
+    runtime: nvidia
+    environment:
+      NVIDIA_VISIBLE_DEVICES: ${NVIDIA_VISIBLE_DEVICES:?Set a GPU UUID for the NVIDIA overlay}
+      NVIDIA_DRIVER_CAPABILITIES: compute,video,utility

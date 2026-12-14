@@ -1,5 +1,5 @@
 // Launched from the isolated Go integration test after npm run build.
-import { chromium } from 'playwright';
+import { chromium } from '@playwright/test';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
@@ -12,16 +12,14 @@ const browser = await chromium.launch({
 });
 try {
   const page = await browser.newPage();
-  await page
-    .context()
-    .addCookies([
-      {
-        name: 'nocturne_session',
-        value: process.env.TEST_SESSION,
-        url: origin,
-        httpOnly: true,
-      },
-    ]);
+  await page.context().addCookies([
+    {
+      name: 'nocturne_session',
+      value: process.env.TEST_SESSION,
+      url: origin,
+      httpOnly: true,
+    },
+  ]);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('response', (r) => {
@@ -62,6 +60,22 @@ try {
   const download = page.waitForEvent('download');
   await page.getByLabel('Herunterladen').click();
   assert.equal(await (await download).failure(), null);
+  if (process.env.TEST_MEILI_URL) {
+    await page.goto(origin + '/admin');
+    const scan = page.getByRole('region', { name: 'Bibliotheks-Scan' });
+    const reindex = page.getByRole('region', { name: 'Meilisearch' });
+    const accepted = page.waitForResponse((r) =>
+      r.url().endsWith('/whisparr/scan'),
+    );
+    await scan.getByRole('button').click();
+    assert.equal((await accepted).status(), 202);
+    await scan.getByText('Läuft …').waitFor();
+    await scan.getByText('Abgeschlossen').waitFor();
+    await scan.getByText('1 von 1 Instanzen geprüft').waitFor();
+    await reindex.getByRole('button').click();
+    await reindex.getByText('Abgeschlossen').waitFor();
+    await reindex.getByText(/Dokumente · Indizes aktiviert/).waitFor();
+  }
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
