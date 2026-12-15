@@ -12,7 +12,16 @@ curl -fsS --retry 10 --retry-connrefused --retry-delay 2 http://localhost:3000/a
 node --env-file=.env smoke.mjs
 ```
 
-Der Generator erzeugt vier unabhängige Zufallswerte und überschreibt keine vorhandene .env. Alternativ .env.example kopieren, POSTGRES_PASSWORD, MEILI_MASTER_KEY, ADMIN_PASSWORD und ENCRYPTION_KEY mit jeweils eigenen 32-Byte-Hexwerten belegen und chmod 600 .env setzen. Nur für lokale Entwicklung ist HTTP freigegeben. Die Adresse im Browser muss exakt PUBLIC_ORIGIN entsprechen. Nur das Frontend wird veröffentlicht.
+Der Generator erzeugt vier unabhängige Zufallswerte und überschreibt keine vorhandene .env. Alternativ .env.example kopieren, POSTGRES_PASSWORD, MEILI_MASTER_KEY und ENCRYPTION_KEY mit jeweils eigenen 32-Byte-Hexwerten belegen und chmod 600 .env setzen. Nur für lokale Entwicklung ist HTTP freigegeben. Die Adresse im Browser muss exakt PUBLIC_ORIGIN entsprechen. Nur das Frontend wird veröffentlicht.
+
+Bei manueller Einrichtung zusätzlich `ADMIN_PASSWORD` in der `.env` setzen. Das Backend verlangt **mindestens 16 und höchstens 256 UTF-8-Bytes**. ASCII-Zeichen zählen jeweils ein Byte, Umlaute und Emojis können mehrere Bytes belegen. Einfache Anführungszeichen sind optional und verhindern, dass Compose etwa `$Passwort` als Variable auswertet. Das generierte Hex-Passwort funktioniert auch ohne sie.
+
+```dotenv
+# Beispiel durch ein eigenes Passwort ersetzen
+ADMIN_PASSWORD='Beispiel$Passwort#2026!'
+```
+
+Beim Anmelden die äußeren Anführungszeichen weglassen. Falls der Erststart wegen eines zu kurzen Passworts abgebrochen ist, die Zeile korrigieren und im Ordner `deploy` erneut `docker compose up -d` ausführen. Die Volumes bleiben erhalten.
 
 Der erste Start erstellt ADMIN_USER (Standard admin) mit ADMIN_PASSWORD. Den Zugang sicher im Passwortmanager hinterlegen, nach dem Smoke-Test ADMIN_PASSWORD aus .env entfernen und mit `docker compose up -d --no-deps backend` den Container neu erstellen. Änderungen der Variablen setzen kein Passwort zurück. Der Smoke-Test benötigt das aktuelle Passwort und verbraucht zwei Loginversuche. Der Login-Limiter erlaubt pro ermittelter Client-IP fünf Versuche und gibt alle zehn Sekunden einen weiteren frei. Am TLS-Proxy zusätzlich pro Client begrenzen.
 

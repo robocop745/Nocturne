@@ -39,6 +39,9 @@ Bei Zertifikatsfehlern oder einem Unternehmensproxy hilft die [Anleitung für TL
    ```
 
 2. In `deploy/.env` den absoluten Hostpfad für `MEDIA_PATH` eintragen. `PUID` und `PGID` müssen den Medienordner lesen und den Cache beschreiben können. Sichere das generierte `ADMIN_PASSWORD` und den `ENCRYPTION_KEY` im Passwortmanager. Den Schlüssel dauerhaft behalten, auch bei Updates.
+
+   **Eigenes Admin-Passwort** – Verwende mindestens 16 und höchstens 256 UTF-8-Bytes. Bei ASCII entspricht das 16 bis 256 Zeichen. Setze den Wert in der `.env` am besten in einfache Anführungszeichen, etwa `ADMIN_PASSWORD='Beispiel$Passwort#2026!'`. So bleibt `$` wörtlich erhalten. Ersetze das Beispiel durch dein eigenes Passwort und melde dich ohne die äußeren Anführungszeichen an.
+
 3. Aus dem Ordner `deploy` starten und die vier Healthchecks abwarten.
 
    ```sh
@@ -74,7 +77,7 @@ Trage im Formular **Whisparr-Pfad** `/data/media` und **Nocturne-Pfad** `/media`
 | `PUID`, `PGID` | Jeweils 1000, auf Unraid oft 99 und 100 |
 | `POSTGRES_PASSWORD`, `MEILI_MASTER_KEY` | Vom Generator unabhängig erzeugt. Compose verbindet die internen Dienste. Optional ersetzt `MEILI_API_KEY` den Master-Key für das Backend |
 | `ENCRYPTION_KEY` | 32 zufällige Bytes als Hex für Whisparr-Schlüssel und TOTP. Getrennt von der Datenbank sichern |
-| `ADMIN_USER`, `ADMIN_PASSWORD` | `admin` und generiertes Erstpasswort, nur beim ersten Start mit leerer Benutzertabelle |
+| `ADMIN_USER`, `ADMIN_PASSWORD` | `admin` und Erstpasswort mit 16–256 UTF-8-Bytes, nur beim ersten Start mit leerer Benutzertabelle |
 | `PUBLIC_ORIGIN`, `BIND_ADDRESS`, `ALLOW_HTTP` | Lokal `http://localhost:3000`, `127.0.0.1`, `true`. Für externen Betrieb HTTPS-Origin ohne abschließenden Slash, TLS-Proxy und `ALLOW_HTTP=false` verwenden |
 | `TRUSTED_PROXIES` | Compose vertraut Loopback und der Frontend-IP `172.30.96.3/32`. Nur konkrete Proxy-CIDRs ergänzen. Das Subnetz `172.30.96.0/28` muss frei sein |
 | `REQUIRE_2FA_FOR_ADMINS`, `REQUIRE_2FA_ALL` | Beide `false`. Mit `true` die Einrichtung beim Login erzwingen |

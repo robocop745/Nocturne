@@ -22,7 +22,7 @@
   <Config Name="MEILI_API_KEY" Target="MEILI_API_KEY" Default="" Mode="" Description="Privater Meilisearch-Schlüssel" Type="Variable" Display="always" Required="true" Mask="true" />
   <Config Name="ENCRYPTION_KEY" Target="ENCRYPTION_KEY" Default="" Mode="" Description="64 Hexzeichen, dauerhaft sichern" Type="Variable" Display="always" Required="true" Mask="true" />
   <Config Name="ADMIN_USER" Target="ADMIN_USER" Default="admin" Mode="" Description="" Type="Variable" Display="always" Required="true" Mask="false">admin</Config>
-  <Config Name="ADMIN_PASSWORD" Target="ADMIN_PASSWORD" Default="" Mode="" Description="Nur für den Erststart, mindestens 16 Zeichen" Type="Variable" Display="always" Required="false" Mask="true" />
+  <Config Name="ADMIN_PASSWORD" Target="ADMIN_PASSWORD" Default="" Mode="" Description="Nur für den Erststart, 16–256 UTF-8-Bytes, ohne umschließende Anführungszeichen" Type="Variable" Display="always" Required="false" Mask="true" />
   <Config Name="PUBLIC_ORIGIN" Target="PUBLIC_ORIGIN" Default="https://nocturne.example.org" Mode="" Description="Öffentliche HTTPS-Origin ohne abschließenden Slash" Type="Variable" Display="always" Required="true" Mask="false">https://nocturne.example.org</Config>
   <Config Name="TRUSTED_PROXIES" Target="TRUSTED_PROXIES" Default="172.30.96.3/32" Mode="" Description="Frontend und ggf. Reverse Proxy als CIDRs" Type="Variable" Display="always" Required="true" Mask="false">172.30.96.3/32</Config>
   <Config Name="REQUIRE_2FA_FOR_ADMINS" Target="REQUIRE_2FA_FOR_ADMINS" Default="false" Mode="" Description="" Type="Variable" Display="always" Required="true" Mask="false">false</Config>
