@@ -20,7 +20,11 @@ import (
 )
 
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536))
+	return decodeLimited(w, r, target, 65536)
+}
+
+func decodeLimited(w http.ResponseWriter, r *http.Request, target any, limit int64) bool {
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	d.DisallowUnknownFields()
 	if d.Decode(target) != nil || d.Decode(new(any)) != io.EOF {
 		w.WriteHeader(400)

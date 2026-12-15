@@ -29,3 +29,21 @@ func TestScan(t *testing.T) {
 		t.Fatal(m, e)
 	}
 }
+
+func TestInspectSelection(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Symlink("secret.jpg", root+"/link.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/media/../secret.jpg", "/media/link.jpg", "/media2/secret.jpg", "/media/./file.jpg"} {
+		if _, _, e := Inspect(t.Context(), root, []string{path}, imaging.Cache(t.TempDir())); e == nil {
+			t.Fatalf("accepted %s", path)
+		}
+	}
+	if base := os.Getenv("TEST_MEDIA"); base != "" {
+		info, video, e := Inspect(t.Context(), base, []string{"/media/PictURES/img_10.jpg", "/media/movie.mp4", "/media/PictURES/img_2.jpg"}, imaging.Cache(t.TempDir()))
+		if e != nil || video != "/media/movie.mp4" || len(info.Pictures) != 2 || info.Pictures[0].Path != "/media/PictURES/img_2.jpg" {
+			t.Fatal(video, info, e)
+		}
+	}
+}

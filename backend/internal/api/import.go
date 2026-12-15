@@ -108,7 +108,7 @@ func (s *server) importRoutes(router chi.Router, worker *whisparr.Worker) {
 					w.WriteHeader(409)
 					return
 				}
-				result, e := s.db.ExecContext(ctx, `WITH cleared AS (DELETE FROM media_issues WHERE instance_id=$1) DELETE FROM whisparr_instances WHERE id=$1`, in.ID)
+				result, e := s.db.ExecContext(ctx, `WITH cleared AS (DELETE FROM media_issues WHERE instance_id=$1), detached AS (UPDATE scenes SET instance_id=NULL,whisparr_id=NULL,file_id=NULL WHERE manual AND instance_id=$1) DELETE FROM whisparr_instances WHERE id=$1`, in.ID)
 				if e != nil {
 					w.WriteHeader(503)
 					return

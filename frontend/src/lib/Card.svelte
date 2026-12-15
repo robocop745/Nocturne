@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from './i18n.svelte';
   import Camera from '@lucide/svelte/icons/camera';
   import Play from '@lucide/svelte/icons/play';
   import Film from '@lucide/svelte/icons/film';
@@ -29,6 +30,7 @@
       {:else}<Film size={34} />{/if}
       <div class="shade"></div>
       <div class="marks">
+        {#if scene?.manual}<span>{tr('Manuell')}</span>{/if}
         {#if scene?.height}<span>{resolution(scene.height)}</span>{/if}
         {#if scene?.has_pictures || 'count' in item}<span>
             <Camera size={13} />{'count' in item
@@ -41,7 +43,7 @@
             color="#fc88af"
           />{/if}
       </div>
-      {#if scene}
+      {#if scene && !scene.photo_only}
         <span class="duration">{time(scene.duration_seconds)}</span>
         <div class="play"><Play size={22} fill="currentColor" /></div>
         {#if resume}<span class="resume-time">

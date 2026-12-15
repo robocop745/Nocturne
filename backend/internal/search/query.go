@@ -13,10 +13,10 @@ import (
 var Invalid = errors.New("invalid filter")
 
 type Filters struct {
-	Q, Missing       string
-	Page             int
-	Favorite, Unseen bool
-	clauses          []string
+	Q, Missing               string
+	Page                     int
+	Favorite, Unseen, Manual bool
+	clauses                  []string
 }
 
 var Tiers = map[int64]string{480: "SD", 720: "720p", 1080: "1080p", 2160: "4K"}
@@ -111,7 +111,7 @@ func Parse(p url.Values, tagFields map[int64]string) (Filters, error) {
 			f.clauses = append(f.clauses, fmt.Sprintf("%s %d", expr, n))
 		}
 	}
-	for _, k := range []string{"favorite", "favorites_only", "unseen", "unwatched_only", "pictures", "has_pictures"} {
+	for _, k := range []string{"manual", "favorite", "favorites_only", "unseen", "unwatched_only", "pictures", "has_pictures"} {
 		if !p.Has(k) {
 			continue
 		}
@@ -123,6 +123,8 @@ func Parse(p url.Values, tagFields map[int64]string) (Filters, error) {
 			continue
 		}
 		switch k {
+		case "manual":
+			f.Manual = true
 		case "favorite", "favorites_only":
 			f.Favorite = true
 		case "unseen", "unwatched_only":

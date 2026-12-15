@@ -105,11 +105,6 @@ func (w *Worker) inventory(ctx context.Context) error {
 		switch strings.ToLower(filepath.Ext(name)) {
 		case ".mp4", ".m4v", ".mkv", ".webm", ".ts", ".m2ts", ".mov", ".avi", ".wmv", ".flv", ".mpg", ".mpeg", ".ogv":
 		case ".jpg", ".jpeg", ".png", ".webp", ".avif":
-			switch strings.ToLower(filepath.Base(filepath.Dir(name))) {
-			case "photos", "pictures", "gallery", "images":
-			default:
-				return nil
-			}
 		default:
 			return nil
 		}

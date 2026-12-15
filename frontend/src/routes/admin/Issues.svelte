@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import { resource } from '$lib/resource.svelte';
   import Status from '$lib/Status.svelte';
+  import Inventory from './Inventory.svelte';
   import JobPanel from './JobPanel.svelte';
   type Issue = {
     instance_id: number;
@@ -34,6 +35,7 @@
   });
 </script>
 
+<Inventory />
 <JobPanel scan={true} />
 <section class="panel">
   <div class="row">

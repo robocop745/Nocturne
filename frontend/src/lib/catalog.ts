@@ -4,6 +4,7 @@ export type Entity = {
   name: string;
   image?: string;
   count?: number;
+  source?: string;
 };
 export type Profile = Entity & {
   aliases?: string[];
@@ -12,7 +13,9 @@ export type Profile = Entity & {
   scenes: Scene[];
   sets: PhotoSet[];
 };
-export type Tag = Entity & { source: 'stashdb' | 'whisparr' | 'custom' };
+export type Tag = Entity & {
+  source: 'stashdb' | 'whisparr' | 'custom' | 'local';
+};
 export type Photo = {
   id: number;
   width: number;
@@ -30,6 +33,9 @@ export type PhotoSet = {
 export type Scene = {
   id: number;
   title: string;
+  manual?: boolean;
+  photo_only?: boolean;
+  description?: string;
   poster?: string;
   duration_seconds: number;
   width: number;
@@ -48,7 +54,7 @@ export type Detail = Scene & {
   audio_codec?: string;
   tags: Tag[];
   can_tag: boolean;
-  sets: (PhotoSet & { pictures: Photo[] })[];
+  sets: (PhotoSet & { pictures: Photo[]; tags?: Tag[] })[];
   trickplay?: string;
 };
 export type Home = {

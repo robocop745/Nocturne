@@ -59,7 +59,7 @@ func (w *Worker) run(ctx context.Context) {
 			}
 			var path string
 			var duration float64
-			if w.db.QueryRowContext(ctx, "SELECT path,duration_seconds FROM scenes WHERE id=$1", id).Scan(&path, &duration) != nil {
+			if w.db.QueryRowContext(ctx, "SELECT path,duration_seconds FROM scenes WHERE NOT photo_only AND id=$1", id).Scan(&path, &duration) != nil {
 				continue
 			}
 			if err := w.Generate(ctx, id, path, duration, force); err != nil {

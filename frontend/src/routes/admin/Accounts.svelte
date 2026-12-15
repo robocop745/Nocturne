@@ -20,7 +20,7 @@
   };
   const directory = resource<{
     users: Account[];
-    tags: { id: number; name: string }[];
+    tags: { id: number; name: string; source: string }[];
   }>(() => 'admin/users');
   const groups = ['allowed', 'blocked'] as const;
   let account = $state<Account>(),
@@ -218,7 +218,11 @@
                     account[group] = account[group].filter((x) => x !== id);
                 }}
               >
-                {directory.data?.tags.find((t) => t.id === id)?.name ?? id} ×
+                {directory.data?.tags.find((t) => t.id === id)?.name ?? id} · {directory.data?.tags.find(
+                  (t) => t.id === id,
+                )?.source === 'local'
+                  ? tr('Gemeinsam')
+                  : 'StashDB'} ×
               </button>{/each}
           </div>
           {#if query[group]}
@@ -236,7 +240,9 @@
                     query[group] = '';
                   }}
                 >
-                  + {tag.name}
+                  + {tag.name} · {tag.source === 'local'
+                    ? tr('Gemeinsam')
+                    : 'StashDB'}
                 </button>
               {:else}<span class="muted">
                   {tr('Keine weiteren Treffer')}

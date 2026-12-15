@@ -374,3 +374,101 @@ test('regular accounts see localized empty hints without admin actions', async (
   await expect(page.locator('.rail')).toHaveCount(3);
   await expect(page.locator('a[href^="/admin"]')).toHaveCount(0);
 });
+
+test('mobile inventory selects a photo set and opens the gallery without a player', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  const paths = ['/media/Unidentified/1.jpg', '/media/Unidentified/2.jpg'];
+  await page.route('**/api/admin/**', (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('curate')) {
+      expect(route.request().postDataJSON()).toMatchObject({
+        title: 'Abend',
+        paths,
+        tags: ['Travel', 'Sky'],
+      });
+      return route.fulfill({ json: { id: 3 } });
+    }
+    return route.fulfill({
+      json: {
+        running: false,
+        paths,
+        issues: [],
+        streams: [],
+        scan: { running: false },
+      },
+    });
+  });
+  await page.route('**/api/scenes/3', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      json: {
+        ...(await response.json()),
+        title: 'Abend',
+        manual: true,
+        photo_only: true,
+      },
+    });
+  });
+  await page.goto('/admin');
+  await page.getByRole('button', { name: 'Meldungen' }).click();
+  await page.getByText('Alle angezeigten Bilder auswählen').click();
+  await page.getByLabel('Anzeigename').fill('Abend');
+  await page
+    .getByLabel('Gemeinsame Tags mit Komma trennen')
+    .fill('Travel, Sky');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    360,
+  );
+  await page.getByText('In Bibliothek aufnehmen').click();
+  await expect(page.getByRole('heading', { name: 'Abend' })).toBeVisible();
+  await expect(page.locator('video')).toHaveCount(0);
+  await page.getByLabel('Bild 1 öffnen').click();
+  await expect(page.getByText('1 / 3')).toBeVisible();
+});
+test('manage a private label, assign it to a set and remove it', async ({
+  page,
+}) => {
+  let labels = [];
+  const actions = [];
+  await page.route('**/api/labels', (route) => {
+    if (route.request().method() === 'GET')
+      return route.fulfill({ json: labels });
+    const data = route.request().postDataJSON();
+    actions.push(data);
+    if (data.action === 'create' || data.action === 'rename')
+      labels = [{ id: 7, name: data.name, source: 'custom' }];
+    if (data.action === 'delete') labels = [];
+    return route.fulfill({ json: { id: 7 } });
+  });
+  await page.goto('/library');
+  await page.getByRole('button', { name: 'Manuell identifiziert' }).click();
+  await expect(page).toHaveURL(/manual=1/);
+  await page.getByText('Tags verwalten').click();
+  await page.getByLabel('Neuer Tag').fill('Trip');
+  await page.getByText('Tag erstellen').click();
+  page.once('dialog', (d) => d.accept('Journey'));
+  await page.getByText('Umbenennen').click();
+  await expect(page.getByText('Journey')).toBeVisible();
+  await page.getByText('Zuordnungen').click();
+  await page.getByLabel('Szene oder Foto-Set suchen').fill('Polarlicht');
+  await page.getByRole('button', { name: /Polarlicht/ }).click();
+  await page.getByRole('button', { name: /Polarlicht.*Zuweisen/ }).click();
+  await expect
+    .poll(() => actions.at(-1))
+    .toEqual({ action: 'assign', id: 7, scene: 3, set: 0 });
+  await page.goto('/scenes/3');
+  await page.getByText('Tags für dieses Foto-Set').click();
+  await page.getByRole('button', { name: /Journey/ }).click();
+  await expect(page.getByRole('link', { name: 'Journey' })).toBeVisible();
+  await page.getByRole('button', { name: /Journey/ }).click();
+  await expect(page.getByRole('link', { name: 'Journey' })).toHaveCount(0);
+  expect(actions.slice(3)).toEqual(
+    ['assign', 'remove'].map((action) => ({ action, id: 7, scene: 3, set: 6 })),
+  );
+  await page.goto('/tags');
+  page.once('dialog', (d) => d.accept());
+  await page.getByText('Löschen').click();
+  await expect(page.getByText('Journey')).toHaveCount(0);
+});

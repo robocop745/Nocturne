@@ -7,12 +7,29 @@
   import Plus from '@lucide/svelte/icons/plus';
   import Camera from '@lucide/svelte/icons/camera';
   import { onMount, tick } from 'svelte';
+  import LabelPicker from './LabelPicker.svelte';
+  import { getSession } from './session';
   import Player from './Player.svelte';
   import Gallery from './Gallery.svelte';
   import { post, type Detail, type Tag, time } from './catalog';
   let { scene, start, setId }: { scene: Detail; start: number; setId: number } =
     $props();
-  let player: Player;
+  const session = getSession();
+  let title = $state(''),
+    description = $state('');
+  async function saveMetadata() {
+    saving = true;
+    message = '';
+    try {
+      await post('admin/curate', { id: scene.id, title, description });
+      location.reload();
+    } catch (e) {
+      message = (e as Error).message;
+    } finally {
+      saving = false;
+    }
+  }
+  let player = $state<Player>();
   let resumed = $state(false),
     playing = $state(false);
   let canResume = $derived(
@@ -33,9 +50,12 @@
   const groups = {
     stashdb: tr('Inhalt'),
     whisparr: 'Whisparr',
+    local: tr('Gemeinsame Tags'),
     custom: tr('Meine Tags'),
   };
   onMount(async () => {
+    title = scene.title;
+    description = scene.description ?? '';
     favorite = scene.favorite;
     rating = scene.rating ?? 0;
     tags = scene.tags;
@@ -65,38 +85,40 @@
   }
 </script>
 
-<Player
-  bind:this={player}
-  {scene}
-  {start}
-  bind:playing
-  onStarted={() => (resumed = true)}
-/>
-<div class="scene-actions" class:resume-strip={canResume}>
-  <button
-    class="primary"
-    onclick={() => (canResume ? player.resume() : player.toggle())}
-  >
-    {#if playing}<Pause size={18} />Pause{:else}<Play
-        size={18}
-        fill="currentColor"
-      />{canResume
-        ? tr('Fortsetzen ·') + ' ' + time(scene.progress_seconds)
-        : tr('Abspielen')}{/if}
-  </button>
-  {#if canResume}<progress
-      aria-label={tr('Fortschritt')}
-      value={scene.progress_seconds}
-      max={scene.duration_seconds}
-    ></progress>{/if}
-  {#if scene.has_pictures}<button
-      class="soft jump"
-      aria-label={tr('Zur Galerie')}
-      onclick={gallery}
+{#if !scene.photo_only}
+  <Player
+    bind:this={player}
+    {scene}
+    {start}
+    bind:playing
+    onStarted={() => (resumed = true)}
+  />
+  <div class="scene-actions" class:resume-strip={canResume}>
+    <button
+      class="primary"
+      onclick={() => (canResume ? player?.resume() : player?.toggle())}
     >
-      <Camera size={19} />{scene.picture_count}
-    </button>{/if}
-</div>
+      {#if playing}<Pause size={18} />Pause{:else}<Play
+          size={18}
+          fill="currentColor"
+        />{canResume
+          ? tr('Fortsetzen ·') + ' ' + time(scene.progress_seconds)
+          : tr('Abspielen')}{/if}
+    </button>
+    {#if canResume}<progress
+        aria-label={tr('Fortschritt')}
+        value={scene.progress_seconds}
+        max={scene.duration_seconds}
+      ></progress>{/if}
+    {#if scene.has_pictures}<button
+        class="soft jump"
+        aria-label={tr('Zur Galerie')}
+        onclick={gallery}
+      >
+        <Camera size={19} />{scene.picture_count}
+      </button>{/if}
+  </div>
+{/if}
 <div class="row flex-wrap gap-3 mt-6">
   <h1 class="!mb-0">{scene.title}</h1>
   <div class="flex items-center">
@@ -127,20 +149,57 @@
       </button>{/each}
   </div>
 </div>
-<p class="muted mt-2 technical">
-  {#if scene.studio}<a class="accent" href="/studios/{scene.studio.id}">
-      {scene.studio.name}
-    </a> ·
-  {/if}{[
-    scene.release_date,
-    time(scene.duration_seconds),
-    scene.width && scene.height ? scene.width + ' × ' + scene.height : null,
-    scene.video_codec,
-    scene.audio_codec,
-  ]
-    .filter(Boolean)
-    .join(' · ')}
-</p>
+{#if scene.manual}
+  <p class="accent">{tr('Manuell identifiziert')}</p>
+  {#if session()?.role === 'admin'}
+    <details class="panel my-4">
+      <summary class="cursor-pointer">{tr('Metadaten bearbeiten')}</summary>
+      <form
+        class="grid gap-3 mt-4"
+        onsubmit={(e) => {
+          e.preventDefault();
+          saveMetadata();
+        }}
+      >
+        <label>
+          {tr('Anzeigename')}<input
+            bind:value={title}
+            maxlength="240"
+            required
+          />
+        </label>
+        <label>
+          {tr('Beschreibung')}<textarea
+            class="block border rounded-lg w-full p-3"
+            bind:value={description}
+            maxlength="2000"></textarea>
+        </label>
+        <button class="primary" disabled={saving || !title.trim()}>
+          {tr('Speichern')}
+        </button>
+      </form>
+    </details>
+  {/if}
+{/if}
+{#if scene.description}<p class="mt-3 whitespace-pre-wrap break-words">
+    {scene.description}
+  </p>{/if}
+{#if !scene.photo_only}
+  <p class="muted mt-2 technical">
+    {#if scene.studio}<a class="accent" href="/studios/{scene.studio.id}">
+        {scene.studio.name}
+      </a> ·
+    {/if}{[
+      scene.release_date,
+      time(scene.duration_seconds),
+      scene.width && scene.height ? scene.width + ' × ' + scene.height : null,
+      scene.video_codec,
+      scene.audio_codec,
+    ]
+      .filter(Boolean)
+      .join(' · ')}
+  </p>
+{/if}
 {#if scene.has_pictures}<button
     onclick={gallery}
     class="soft mt-5 desktop-gallery"
@@ -196,6 +255,7 @@
         <Plus size={18} />
       </button>
     </form>
+    <LabelPicker scene={scene.id} {tags} change={(next) => (tags = next)} />
   {/if}
 </section>
 {#if message}<p role="alert">{message}</p>{/if}
@@ -207,6 +267,18 @@
   {#each scene.sets as set}
     <section id="set-{set.id}" class="mt-6">
       <h3 class="mb-3">{set.title}</h3>
+      {#each set.tags ?? [] as t}<a
+          class="accent mr-3"
+          href="/library?tag={t.id}"
+        >
+          {t.name}
+        </a>{/each}
+      {#if scene.can_tag}<LabelPicker
+          scene={scene.id}
+          set={set.id}
+          tags={set.tags ?? []}
+          change={(next) => (set.tags = next)}
+        />{/if}
       <Gallery photos={set.pictures} />
     </section>
   {/each}

@@ -94,7 +94,11 @@ func (w *Worker) beginScan(n int) {
 func (w *Worker) Scan(ids []int64) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.state.Running || len(ids) == 0 {
+	// Instance zero represents an inventory-only scan without upstream requests.
+	if len(ids) == 0 {
+		ids = []int64{0}
+	}
+	if w.state.Running {
 		return false
 	}
 	for _, id := range ids[1:] {
@@ -109,7 +113,10 @@ func (w *Worker) Scan(ids []int64) bool {
 func (w *Worker) drain(task job) {
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Hour)
-		err := w.run(ctx, task.instance, task.id, task.file, task.event)
+		var err error
+		if task.instance != 0 {
+			err = w.run(ctx, task.instance, task.id, task.file, task.event)
+		}
 		if err != nil {
 			event := task.event
 			if event == "" {
@@ -126,7 +133,7 @@ func (w *Worker) drain(task job) {
 			reportCtx, finish := context.WithTimeout(context.Background(), 5*time.Second)
 			w.Report(reportCtx, task.instance, task.id, event, "", reason)
 			finish()
-		} else if task.id == 0 || task.event == "MovieFileDelete" {
+		} else if task.instance != 0 && (task.id == 0 || task.event == "MovieFileDelete") {
 			w.resolve(ctx, task.instance, task.id)
 		}
 		if task.id == 0 {
@@ -183,7 +190,10 @@ func (w *Worker) run(ctx context.Context, instance, id, file int64, event string
 		return e
 	}
 	if event == "MovieFileDelete" {
-		_, e = w.DB.ExecContext(ctx, "DELETE FROM scenes WHERE instance_id=$1 AND whisparr_id=$2 AND ($3::bigint=0 OR file_id=$3)", instance, id, file)
+		_, e = w.DB.ExecContext(ctx, `WITH detached AS (
+ UPDATE scenes SET instance_id=NULL,whisparr_id=NULL,file_id=NULL
+ WHERE manual AND instance_id=$1 AND whisparr_id=$2 AND ($3::bigint=0 OR file_id=$3))
+ DELETE FROM scenes WHERE NOT manual AND instance_id=$1 AND whisparr_id=$2 AND ($3::bigint=0 OR file_id=$3)`, instance, id, file)
 		if e == nil && w.Changed != nil {
 			w.Changed()
 		}
@@ -362,21 +372,25 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs) e
 		}
 		return k
 	}
+	// Acquire the path lock before any catalog trigger takes the revision row.
+	exec("SELECT pg_advisory_xact_lock(706027)")
 	var studioID any
 	if studioName != "" {
 		studioID = key(`INSERT INTO studios(name,external_ref,stash_id,image) VALUES($1,$2,$3,NULLIF($4,''))
  ON CONFLICT(external_ref) DO UPDATE SET name=excluded.name,image=coalesce(excluded.image,studios.image) RETURNING id`, studioName, first(m.StudioForeignID, "name:"+studioName), stash(m.StudioForeignID), studioImage)
 	}
+	// Adopt a curated video in place.
+	exec("UPDATE scenes SET instance_id=$1,whisparr_id=$2 WHERE manual AND NOT photo_only AND instance_id IS NULL AND path=$3", i.ID, m.ID, path)
 	sid := key(`INSERT INTO scenes(instance_id,whisparr_id,title,path,duration_seconds,width,height,video_codec,audio_codec,bitrate,fps,release_date,stash_id,studio_id,has_pictures,picture_count,poster,fanart,description,file_id)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,'')::date,$13,$14,$15,$16,NULLIF($17,''),NULLIF($18,''),$19,$20)
- ON CONFLICT(instance_id,whisparr_id) DO UPDATE SET title=excluded.title,path=excluded.path,duration_seconds=excluded.duration_seconds,width=excluded.width,height=excluded.height,video_codec=excluded.video_codec,audio_codec=excluded.audio_codec,bitrate=excluded.bitrate,fps=excluded.fps,release_date=excluded.release_date,stash_id=excluded.stash_id,studio_id=excluded.studio_id,has_pictures=excluded.has_pictures,picture_count=excluded.picture_count,poster=coalesce(excluded.poster,scenes.poster),fanart=coalesce(excluded.fanart,scenes.fanart),description=excluded.description,file_id=excluded.file_id RETURNING id`, i.ID, m.ID, m.Title, path, info.Duration, info.Width, info.Height, info.Video, info.Audio, info.Bitrate, info.FPS, strings.Split(m.ReleaseDate, "T")[0], stash(first(m.StashID, m.ForeignID)), studioID, len(info.Pictures) > 0, len(info.Pictures), poster, fanart, m.Overview, m.MovieFileID)
+ ON CONFLICT(instance_id,whisparr_id) DO UPDATE SET title=CASE WHEN scenes.manual THEN scenes.title ELSE excluded.title END,path=excluded.path,duration_seconds=excluded.duration_seconds,width=excluded.width,height=excluded.height,video_codec=excluded.video_codec,audio_codec=excluded.audio_codec,bitrate=excluded.bitrate,fps=excluded.fps,release_date=excluded.release_date,stash_id=excluded.stash_id,studio_id=excluded.studio_id,has_pictures=excluded.has_pictures,picture_count=excluded.picture_count,poster=coalesce(excluded.poster,scenes.poster),fanart=coalesce(excluded.fanart,scenes.fanart),description=CASE WHEN scenes.manual THEN scenes.description ELSE excluded.description END,file_id=excluded.file_id RETURNING id`, i.ID, m.ID, m.Title, path, info.Duration, info.Width, info.Height, info.Video, info.Audio, info.Bitrate, info.FPS, strings.Split(m.ReleaseDate, "T")[0], stash(first(m.StashID, m.ForeignID)), studioID, len(info.Pictures) > 0, len(info.Pictures), poster, fanart, m.Overview, m.MovieFileID)
 	exec("DELETE FROM scene_performers WHERE scene_id=$1", sid)
 	for _, p := range cast {
 		aliases, _ := json.Marshal(p.Aliases)
 		pid := key(`INSERT INTO performers(name,external_ref,stash_id,aliases,gender,image) VALUES($1,$2,$3,$4,$5,NULLIF($6,'')) ON CONFLICT(external_ref) DO UPDATE SET name=excluded.name,aliases=excluded.aliases,gender=excluded.gender,image=coalesce(excluded.image,performers.image),stash_id=excluded.stash_id RETURNING id`, p.display, p.ref, stash(p.StashID), string(aliases), p.Gender, p.photo)
 		exec("INSERT INTO scene_performers VALUES($1,$2) ON CONFLICT DO NOTHING", sid, pid)
 	}
-	exec("DELETE FROM scene_tags st USING tags t WHERE st.scene_id=$1 AND t.id=st.tag_id AND t.source<>'custom'", sid)
+	exec("DELETE FROM scene_tags st USING tags t WHERE st.scene_id=$1 AND t.id=st.tag_id AND t.source IN ('stashdb','whisparr')", sid)
 	link := func(source, name, external string, instance any) {
 		tid := key(`INSERT INTO tags(source,name,external_id,instance_id) VALUES($1,$2,$3,$4) ON CONFLICT(source,instance_id,external_id) WHERE external_id IS NOT NULL DO UPDATE SET name=excluded.name RETURNING id`, source, name, external, instance)
 		exec("INSERT INTO scene_tags VALUES($1,$2) ON CONFLICT DO NOTHING", sid, tid)
@@ -397,15 +411,17 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs) e
 		if sets[dir] == 0 {
 			sets[dir] = key("INSERT INTO picture_sets(scene_id,directory) VALUES($1,$2) ON CONFLICT(scene_id,directory) DO UPDATE SET directory=excluded.directory RETURNING id", sid, dir)
 		}
-		exec(`INSERT INTO pictures(set_id,path,width,height,thumbnail_webp_path,ordinal) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(set_id,path) DO UPDATE SET width=excluded.width,height=excluded.height,ordinal=excluded.ordinal,thumbnail_webp_path=excluded.thumbnail_webp_path`, sets[dir], p.Path, p.Width, p.Height, p.Thumbnail, p.Order)
+		exec(`INSERT INTO pictures(set_id,path,width,height,thumbnail_webp_path,ordinal)
+ SELECT $1,$2,$3,$4,$5,$6 WHERE NOT EXISTS(SELECT FROM pictures p JOIN picture_sets ps ON ps.id=p.set_id WHERE p.path=$2 AND ps.manual) ON CONFLICT(set_id,path) DO UPDATE SET width=excluded.width,height=excluded.height,ordinal=excluded.ordinal,thumbnail_webp_path=excluded.thumbnail_webp_path`, sets[dir], p.Path, p.Width, p.Height, p.Thumbnail, p.Order)
 	}
 	paths := []string{}
 	for _, p := range info.Pictures {
 		paths = append(paths, p.Path)
 	}
 	list, _ := json.Marshal(paths)
-	exec("DELETE FROM pictures p USING picture_sets s WHERE s.scene_id=$1 AND s.id=p.set_id AND p.path NOT IN (SELECT jsonb_array_elements_text($2::jsonb))", sid, string(list))
+	exec("DELETE FROM pictures p USING picture_sets s WHERE s.scene_id=$1 AND s.id=p.set_id AND NOT s.manual AND p.path NOT IN (SELECT jsonb_array_elements_text($2::jsonb))", sid, string(list))
 	exec("DELETE FROM picture_sets s WHERE scene_id=$1 AND NOT EXISTS(SELECT FROM pictures WHERE set_id=s.id)", sid)
+	exec(`UPDATE scenes SET (picture_count,has_pictures)=(SELECT count(*),count(*)>0 FROM pictures p JOIN picture_sets ps ON ps.id=p.set_id WHERE ps.scene_id=$1) WHERE id=$1`, sid)
 	if failure != nil || tx.Commit() != nil {
 		return errors.New("database upsert failed")
 	}

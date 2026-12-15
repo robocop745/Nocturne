@@ -20,7 +20,7 @@ Auf dem Smartphone kannst du die Schnellfilter seitlich verschieben. Unter dem P
 
 ## Schnellstart mit Docker Compose
 
-Du brauchst einen ausgecheckten Projektordner sowie Docker mit BuildKit und Compose v2. Die Standardinstallation läuft auf der CPU. Für den ersten Import benötigst du eine erreichbare Whisparr-v3-Instanz mit API-Key und Lesezugriff auf deren Medien.
+Du brauchst einen ausgecheckten Projektordner sowie Docker mit BuildKit und Compose v2. Die Standardinstallation läuft auf der CPU. Für den automatischen Import benötigst du eine erreichbare Whisparr-v3-Instanz mit API-Key und Lesezugriff auf deren Medien.
 
 Bei Zertifikatsfehlern oder einem Unternehmensproxy hilft die [Anleitung für TLS und eigene Root-CAs beim Backend-Build](deploy/README.md#tls-beim-backend-build).
 
@@ -61,7 +61,23 @@ Bei Zertifikatsfehlern oder einem Unternehmensproxy hilft die [Anleitung für TL
 | Whisparr | `/data/media/Studio/Film/movie.mkv` |
 | Nocturne | `/media/Studio/Film/movie.mkv` |
 
-Trage im Formular **Whisparr-Pfad** `/data/media` und **Nocturne-Pfad** `/media` ein. Fotos in `/srv/videos/Studio/Film/Pictures/` gehören damit zur Szene. Das Medienvolume bleibt schreibgeschützt. Der Scan verarbeitet die von Whisparr gemeldeten Einträge mit Datei. Lose Videos außerhalb dieses Katalogs werden nicht importiert.
+Trage im Formular **Whisparr-Pfad** `/data/media` und **Nocturne-Pfad** `/media` ein. Fotos in `/srv/videos/Studio/Film/Pictures/` gehören damit zur Szene. Das Medienvolume bleibt schreibgeschützt. Der Scan verarbeitet die von Whisparr gemeldeten Einträge mit Datei. Lose Dateien lassen sich manuell aufnehmen.
+
+### Unzugeordnete Dateien aufnehmen
+
+1. Öffne als Admin **Administration → Meldungen → Offene Medien** und starte **Lokaler Scan**. Das funktioniert auch ohne Whisparr-Instanz. Wenn Whisparr schon eingerichtet ist, starte zuerst **Bibliothek scannen**, damit bekannte Medien automatisch zugeordnet werden.
+2. Filtere den Pfad etwa nach `/Unidentified/Urlaub/`. Wähle bis zu 500 Dateien, darunter höchstens ein Video. Die ausgewählten Bilder bilden ein Foto-Set. Ohne Video öffnet sich die Galerie direkt.
+3. Vergib einen **Anzeigenamen**, bei Bedarf eine Beschreibung und gemeinsame Tags, etwa `Reise, Küste`. Mit **In Bibliothek aufnehmen** wird die Auswahl für berechtigte Konten sichtbar. Bei großen Foto-Sets kann das Erstellen der Vorschaubilder einige Minuten dauern.
+4. Über **Bibliothek → Manuell identifiziert** findest du die Einträge wieder. Auf der Detailseite kannst du **Metadaten bearbeiten**. Den Filter kannst du zusammen mit Tags als Mix speichern.
+
+Titel, Beschreibungen und Zuordnungen liegen in Nocturne. Die Originale unter `/media:ro` bleiben unverändert. Nocturne schreibt nichts an Whisparr zurück. Erkennt Whisparr später ein manuell erfasstes Video am selben Pfad, bleiben der virtuelle Titel und die lokalen Tags erhalten.
+
+### Tags verwalten
+
+Über **Bibliothek → Tags verwalten** legst du Tags an, benennst sie um oder löschst sie. Unter **Zuordnungen** suchst du nach Szenen und kannst auch einzelne Foto-Sets auswählen. Auf der Detailseite findest du dieselben Möglichkeiten direkt an der Szene und am jeweiligen Set. Importierte Tags bleiben erhalten.
+
+- **Privat** ist die Voreinstellung. Nur dein Konto sieht diese Tags und kann sie als Filter nutzen.
+- **Gemeinsam** steht Admins für lokale Kategorien und Zugriffsregeln zur Verfügung. Unter **Administration → Konten** lassen sich diese Tags wie StashDB-Inhaltstags erlauben oder sperren. Ein Tag auf einem Foto-Set gilt für Suche und Zugriffsregeln für die **gesamte Szene samt aller Sets**. Sperren haben Vorrang. Entferne einen Tag zuerst aus den Zugriffsregeln, bevor du ihn löschst.
 
 ### Scan oder Reindex?
 

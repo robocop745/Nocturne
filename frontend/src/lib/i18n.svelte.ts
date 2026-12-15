@@ -1,4 +1,47 @@
 const english = {
+  Zuordnungen: 'Assignments',
+  Entfernen: 'Remove',
+  'Szene oder Foto-Set suchen': 'Search for a scene or photo set',
+  'Maximal 500 Dateien pro Auswahl.': 'Select up to 500 files per batch.',
+  'Wird verarbeitet …': 'Processing …',
+  'Gemeinsame Tags': 'Shared tags',
+  Gemeinsam: 'Shared',
+  Privat: 'Private',
+  Manuell: 'Manual',
+  'Manuell identifiziert': 'Manually identified',
+  'Tags verwalten': 'Manage tags',
+  'Gemeinsame Tags steuern den Zugriff auf die gesamte Szene einschließlich aller Foto-Sets.':
+    'Shared tags control access to the entire scene, including all photo sets.',
+  'Private Tags siehst nur du. Öffne eine Szene oder ein Foto-Set, um Tags zuzuweisen.':
+    'Only you can see your private tags. Open a scene or photo set to assign tags.',
+  'Tags für dieses Foto-Set': 'Tags for this photo set',
+  'Tags zuweisen oder entfernen': 'Assign or remove tags',
+  Zuweisen: 'Assign',
+  'Neuer Tag': 'New tag',
+  'Neuer Name': 'New name',
+  Umbenennen: 'Rename',
+  'Tag erstellen': 'Create tag',
+  'Tag und alle Zuordnungen löschen?':
+    'Delete this tag and all its assignments?',
+  'Name vergeben oder Tag in Zugriffsregeln verwendet.':
+    'Name already taken or tag used in access rules.',
+  'Offene Medien': 'Unidentified media',
+  'Lokaler Scan': 'Local scan',
+  'Wähle ein Video, Bilder oder beides. Die Bilder bilden ein Foto-Set. Originale bleiben unverändert.':
+    'Select one video, photos or both. Photos form a single set. Original files stay unchanged.',
+  'Pfad filtern': 'Filter by path',
+  'Alle angezeigten Bilder auswählen': 'Select all displayed photos',
+  'Erste 500 Dateien. Filtere nach einem Ordner.':
+    'First 500 files. Filter by folder.',
+  'Keine offenen Dateien gefunden.': 'No unidentified files found.',
+  Ausgewählt: 'Selected',
+  Anzeigename: 'Display name',
+  Beschreibung: 'Description',
+  'Gemeinsame Tags mit Komma trennen': 'Separate shared tags with commas',
+  'In Bibliothek aufnehmen': 'Add to library',
+  'Ausgewählte Medien konnten nicht gelesen werden.':
+    'Could not read the selected media.',
+  'Metadaten bearbeiten': 'Edit metadata',
   'Whisparr & Scan': 'Whisparr & scan',
   'Noch keine Szenen in deiner Bibliothek.': 'Your library has no scenes yet.',
   'Pausiere eine Szene, um hier weiterzuschauen.':

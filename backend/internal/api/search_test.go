@@ -160,8 +160,21 @@ func TestSearchIntegration(t *testing.T) {
 		t.Fatal("tag")
 	}
 	check(fmt.Sprintf("tag=%d", private.ID), 1)
+	call("labels", `{"action":"create","name":"Unsafe","shared":true}`, 403)
+	call("labels", fmt.Sprintf(`{"action":"assign","scene":%d,"id":%d}`, hidden, private.ID), 404)
+	call("labels", fmt.Sprintf(`{"action":"delete","id":%d}`, a), 404)
+	call("labels", fmt.Sprintf(`{"action":"rename","name":"New","id":%d}`, private.ID), 200)
+	call("labels", fmt.Sprintf(`{"action":"remove","scene":%d,"id":%d}`, sid, private.ID), 200)
+	check(fmt.Sprintf("tag=%d", private.ID), 0)
+	call("labels", fmt.Sprintf(`{"action":"assign","scene":%d,"id":%d}`, sid, private.ID), 200)
+	check(fmt.Sprintf("tag=%d&tag=%d", private.ID, a), 1)
+	call("labels", fmt.Sprintf(`{"action":"rename","name":"Private","id":%d}`, private.ID), 200)
 	restricted := cookie
 	cookie = admin
+	call("labels", fmt.Sprintf(`{"action":"delete","id":%d}`, private.ID), 404)
+	if strings.Contains(call("labels", "", 200), "Private") {
+		t.Fatal("private tag exposed")
+	}
 	remove := fmt.Sprintf(`{"id":%d}`, saved.ID)
 	if strings.Contains(call("mixes", "", 200), saved.Name) {
 		t.Fatal("mix leaked")

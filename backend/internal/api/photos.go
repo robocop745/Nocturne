@@ -20,12 +20,13 @@ import (
 )
 
 type photoSet struct {
-	ID       int64   `json:"id"`
-	Scene    int64   `json:"scene_id"`
-	Title    string  `json:"title"`
-	Count    int     `json:"count"`
-	Cover    string  `json:"cover"`
-	Pictures []photo `json:"pictures,omitempty"`
+	ID       int64           `json:"id"`
+	Scene    int64           `json:"scene_id"`
+	Title    string          `json:"title"`
+	Count    int             `json:"count"`
+	Cover    string          `json:"cover"`
+	Tags     json.RawMessage `json:"tags,omitempty"`
+	Pictures []photo         `json:"pictures,omitempty"`
 }
 type photo struct {
 	ID        int64  `json:"id"`
@@ -54,7 +55,8 @@ func (k signingKey) sign(r *http.Request, path string, ttl time.Duration) string
 	return path + "?expires=" + expiry + "&sig=" + k.mac(r, path, expiry)
 }
 func (s *server) sets(r *http.Request, k signingKey, uid, id int64) ([]photoSet, error) {
-	rows, e := s.db.QueryContext(r.Context(), `SELECT set_id,scene_id,title,id,width,height,total FROM (SELECT ps.id AS set_id,s.id AS scene_id,s.title,p.id,p.width,p.height,ps.added_at,p.ordinal,count(*) OVER(PARTITION BY ps.id) AS total,row_number() OVER(PARTITION BY ps.id ORDER BY p.ordinal,p.id) AS pos
+	rows, e := s.db.QueryContext(r.Context(), `SELECT set_id,scene_id,title,id,width,height,total,
+ CASE WHEN $2::bigint<>0 AND pos=1 THEN coalesce((SELECT json_agg(json_build_object('id',t.id,'name',t.name,'source',t.source) ORDER BY t.name) FROM tags t JOIN set_tags a ON a.tag_id=t.id WHERE a.set_id=ranked.set_id AND (t.owner_id IS NULL OR t.owner_id=$1)),'[]') END FROM (SELECT ps.id AS set_id,s.id AS scene_id,s.title,p.id,p.width,p.height,ps.added_at,p.ordinal,count(*) OVER(PARTITION BY ps.id) AS total,row_number() OVER(PARTITION BY ps.id ORDER BY p.ordinal,p.id) AS pos
  FROM picture_sets ps JOIN scenes s ON s.id=ps.scene_id JOIN pictures p ON p.set_id=ps.id
  WHERE ($2::bigint=0 OR s.id=$2) AND visible_scene($1,s.id)
   ) AS ranked WHERE $2<>0 OR pos=1 ORDER BY added_at DESC,set_id,ordinal,id`, uid, id)
@@ -66,10 +68,12 @@ func (s *server) sets(r *http.Request, k signingKey, uid, id int64) ([]photoSet,
 	for rows.Next() {
 		var set photoSet
 		var p photo
-		if e = rows.Scan(&set.ID, &set.Scene, &set.Title, &p.ID, &p.Width, &p.Height, &set.Count); e != nil {
+		var tags []byte
+		if e = rows.Scan(&set.ID, &set.Scene, &set.Title, &p.ID, &p.Width, &p.Height, &set.Count, &tags); e != nil {
 			return nil, e
 		}
 		if len(sets) == 0 || sets[len(sets)-1].ID != set.ID {
+			set.Tags = tags
 			set.Cover = k.url(r, "thumb", p.ID)
 			sets = append(sets, set)
 		}
@@ -90,6 +94,7 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 	}
 	s.catalogRoutes(router, key, images)
 	s.mixRoutes(router)
+	s.curationRoutes(router, worker)
 	if s.streams != nil {
 		s.videoRoutes(router, key, worker.Root)
 	}
@@ -120,7 +125,7 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 		var raw, cast []byte
 		var poster, fanart bool
 		e = s.db.QueryRowContext(r.Context(), `SELECT jsonb_strip_nulls(jsonb_build_object(
- 'id',s.id,'title',title,'duration_seconds',coalesce(duration_seconds,0),'width',coalesce(width,0),'height',coalesce(height,0),
+ 'id',s.id,'title',title,'manual',manual,'photo_only',photo_only,'duration_seconds',coalesce(duration_seconds,0),'width',coalesce(width,0),'height',coalesce(height,0),
  'video_codec',video_codec,'audio_codec',audio_codec,'release_date',release_date,'bitrate',bitrate,'fps',fps,'description',description,
  'studio',(SELECT jsonb_build_object('id',id,'name',name) FROM studios WHERE id=s.studio_id),
  'has_pictures',has_pictures,'picture_count',picture_count,'can_tag',true,
@@ -162,7 +167,7 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 			return
 		}
 		data["sets"] = sets
-		if s.previews != nil {
+		if s.previews != nil && data["photo_only"] != true {
 			s.previews.Queue(id, false)
 			data["trickplay"] = key.sign(r, fmt.Sprintf("/api/media/video/%d/preview.vtt", id), time.Hour)
 		}

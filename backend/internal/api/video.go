@@ -35,7 +35,7 @@ func (s *server) source(w http.ResponseWriter, r *http.Request, k signingKey, si
 	id, e := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if e != nil || s.db.QueryRowContext(r.Context(), `SELECT s.id,path,coalesce(video_codec,''),coalesce(audio_codec,''),coalesce(duration_seconds,0),
  coalesce(height,0),u.id,max_height,max_mbps,mobile_mbps,max_transcodes,output_codec
- FROM scenes s JOIN users u ON u.id=$2 WHERE s.id=$1 AND visible_scene($2,s.id)`, id, u.ID).Scan(&src.ID, &src.Path, &src.Video, &src.Audio, &src.Duration, &src.Height, &src.Owner, &src.MaxHeight, &src.Mbps, &src.MobileMbps, &src.MaxTranscodes, &src.Codec) != nil {
+ FROM scenes s JOIN users u ON u.id=$2 WHERE s.id=$1 AND NOT s.photo_only AND visible_scene($2,s.id)`, id, u.ID).Scan(&src.ID, &src.Path, &src.Video, &src.Audio, &src.Duration, &src.Height, &src.Owner, &src.MaxHeight, &src.Mbps, &src.MobileMbps, &src.MaxTranscodes, &src.Codec) != nil {
 		w.WriteHeader(404)
 		return src, false
 	}
@@ -64,7 +64,7 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 			return
 		}
 		var exists bool
-		if s.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT FROM scenes WHERE id=$1 AND visible_scene($2,id))", id, u.ID).Scan(&exists) != nil || !exists {
+		if s.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT FROM scenes WHERE id=$1 AND NOT photo_only AND visible_scene($2,id))", id, u.ID).Scan(&exists) != nil || !exists {
 			w.WriteHeader(404)
 			return
 		}

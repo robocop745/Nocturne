@@ -392,5 +392,109 @@ func TestWhisparr(t *testing.T) {
 	wait()
 	call("GET", scene, "", 404)
 	assertIndexed(0)
+	// The same video can be curated locally and later claimed by Whisparr in place.
+	call("POST", "/api/admin/inventory", "{}", 202)
+	wait()
+	inventory := call("GET", "/api/admin/inventory?q=movie", "", 200)
+	if !strings.Contains(inventory, "movie.mp4") {
+		t.Fatal(inventory)
+	}
+	const curate = "/api/admin/curate"
+	call("POST", curate, `{"title":"Rejected","paths":["/media/../escape.jpg"]}`, 409)
+	var local struct{ ID int64 }
+	readID := func(raw string) int64 {
+		t.Helper()
+		if json.Unmarshal([]byte(raw), &local) != nil || local.ID == 0 {
+			t.Fatal(raw)
+		}
+		return local.ID
+	}
+	video := readID(call("POST", curate, `{"title":"Local video","description":"Nocturne","paths":["/media/movie.mp4"],"tags":["Curated"]}`, 200))
+	defer pool.Exec("DELETE FROM scenes WHERE id=$1", video)
+	defer pool.Exec("DELETE FROM tags WHERE source='local' AND name='Curated'")
+	localScene := fmt.Sprintf("/api/scenes/%d", video)
+	call("GET", localScene+"/playback", "", 200)
+	call("POST", curate, `{"title":"Duplicate","paths":["/media/movie.mp4"]}`, 409)
+	call("POST", base+"/sync", body, 202)
+	wait()
+	updated := call("GET", localScene, "", 200)
+	for _, want := range []string{"Local video", "Nocturne", "Curated", "Blue", "System"} {
+		if !strings.Contains(updated, want) {
+			t.Fatalf("missing %s after import: %s", want, updated)
+		}
+	}
+	call("POST", curate, fmt.Sprintf(`{"id":%d,"title":"Updated"}`, video), 200)
+	if !strings.Contains(call("GET", localScene, "", 200), "Updated") {
+		t.Fatal("virtual rename")
+	}
+	// Loose images also work without a video, outside the sidecar directories.
+	img, e := os.ReadFile(root + "/PictURES/img_2.jpg")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, name := range []string{"/loose2.jpg", "/loose10.jpg"} {
+		if e = os.WriteFile(root+name, img, 0400); e != nil {
+			t.Fatal(e)
+		}
+		defer os.Remove(root + name)
+	}
+	call("POST", "/api/admin/inventory", "{}", 202)
+	wait()
+	album := readID(call("POST", curate, `{"title":"Album","paths":["/media/loose10.jpg","/media/loose2.jpg"]}`, 200))
+	defer pool.Exec("DELETE FROM scenes WHERE id=$1", album)
+	albumPath := fmt.Sprintf("/api/scenes/%d", album)
+	call("GET", albumPath+"/playback", "", 404)
+	var gallery struct {
+		Sets      []photoSet
+		PhotoOnly bool `json:"photo_only"`
+	}
+	if json.Unmarshal([]byte(call("GET", albumPath, "", 200)), &gallery) != nil || !gallery.PhotoOnly || len(gallery.Sets) != 1 || gallery.Sets[0].Count != 2 {
+		t.Fatal(gallery)
+	}
+	set := gallery.Sets[0]
+	if call("GET", set.Pictures[0].Original, "", 200) != string(img) {
+		t.Fatal("original changed")
+	}
+	label := readID(call("POST", "/api/labels", `{"action":"create","name":"Travel","shared":true}`, 200))
+	defer pool.Exec("DELETE FROM tags WHERE id=$1", label)
+	labelAction := func(action string, status int) {
+		t.Helper()
+		call("POST", "/api/labels", fmt.Sprintf(`{"action":%q,"id":%d,"scene":%d,"set":%d,"name":"Island"}`, action, label, album, set.ID), status)
+	}
+	labelAction("assign", 200)
+	labelAction("rename", 200)
+	call("POST", "/api/admin/inventory", "{}", 202)
+	wait()
+	if !strings.Contains(call("GET", albumPath, "", 200), "Island") {
+		t.Fatal("missing album tag")
+	}
+	if s.index != nil {
+		for _, filter := range []string{"tag", "exclude"} {
+			raw := call("GET", fmt.Sprintf("/api/search?manual=1&%s=%d", filter, label), "", 200)
+			if strings.Contains(raw, "Album") != (filter == "tag") {
+				t.Fatal(raw)
+			}
+		}
+	}
+	if _, e = pool.Exec("INSERT INTO user_tag_rules SELECT user_id,$1,'deny' FROM sessions WHERE digest=$2", label, digest(session)); e != nil {
+		t.Fatal(e)
+	}
+	call("GET", albumPath, "", 404)
+	call("GET", set.Pictures[0].Original, "", 404)
+	labelAction("remove", 404)
+	labelAction("delete", 409)
+	if _, e = pool.Exec("DELETE FROM user_tag_rules WHERE tag_id=$1", label); e != nil {
+		t.Fatal(e)
+	}
+	labelAction("remove", 200)
+	labelAction("delete", 200)
+	call("POST", hook, `{"eventType":"MovieFileDelete","movie":{"id":42},"movieFile":{"id":21}}`, 202)
+	wait()
+	call("GET", localScene, "", 200)
+	call("POST", base+"/sync", body, 202)
+	wait()
 	call("DELETE", base, body, 204)
+	if !strings.Contains(call("GET", localScene, "", 200), "Updated") {
+		t.Fatal("lost curation after unlink")
+	}
 }

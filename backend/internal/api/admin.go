@@ -38,7 +38,7 @@ func (s *server) adminRoutes(r chi.Router) {
  ARRAY(SELECT tag_id FROM user_tag_rules WHERE user_id=u.id AND policy='allow') AS allowed,
  ARRAY(SELECT tag_id FROM user_tag_rules WHERE user_id=u.id AND policy='deny') AS blocked
  FROM users u ORDER BY lower(username)) a),
- 'tags',coalesce((SELECT json_agg(t) FROM (SELECT id,name FROM tags WHERE source='stashdb' ORDER BY lower(name)) t),'[]'))`)
+ 'tags',coalesce((SELECT json_agg(t) FROM (SELECT id,name,source FROM tags WHERE source IN ('stashdb','local') ORDER BY lower(name)) t),'[]'))`)
 		})
 		a.Post("/api/admin/users", s.saveUser)
 		a.Get("/api/admin/system", func(w http.ResponseWriter, r *http.Request) {
@@ -163,7 +163,7 @@ func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 	changed, _ := res.RowsAffected()
 	for policy, ids := range map[string][]int64{"allow": in.Allowed, "deny": in.Blocked} {
 		for _, id := range ids {
-			res, err := tx.ExecContext(ctx, "INSERT INTO user_tag_rules SELECT $1,id,$3 FROM tags WHERE source='stashdb' AND id=$2", in.ID, id, policy)
+			res, err := tx.ExecContext(ctx, "INSERT INTO user_tag_rules SELECT $1,id,$3 FROM tags WHERE source IN ('stashdb','local') AND id=$2", in.ID, id, policy)
 			if err != nil {
 				w.WriteHeader(400)
 				return
@@ -186,7 +186,7 @@ func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) repair(ctx context.Context, root string, cache imaging.Cache) error {
-	rows, e := s.db.QueryContext(ctx, "SELECT id FROM scenes")
+	rows, e := s.db.QueryContext(ctx, "SELECT id FROM scenes WHERE NOT photo_only")
 	if e != nil {
 		return e
 	}

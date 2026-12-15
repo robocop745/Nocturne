@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Pencil from '@lucide/svelte/icons/pencil';
   import Mixes from '$lib/Mixes.svelte';
   import { tr } from '$lib/i18n.svelte';
   import { page } from '$app/state';
@@ -22,6 +23,7 @@
     { field: 'resolutions', key: 'height', title: tr('Auflösung') },
   ] as const;
   const quick = [
+    { key: 'manual', name: tr('Manuell identifiziert'), icon: Pencil },
     { key: 'pictures', name: tr('Nur mit Foto-Set'), icon: Camera },
     { key: 'unseen', name: tr('Ungesehen'), icon: EyeOff },
     { key: 'favorite', name: tr('Favoriten'), icon: Heart },
@@ -125,7 +127,9 @@
                   size={14}
                 />{/if}
             </span>
-            {option.name}<small>{option.count ?? 0}</small>
+            {option.name}{#if option.source === 'local'}
+              · {tr('Gemeinsam')}{:else if option.source === 'custom'}
+              · {tr('Privat')}{/if}<small>{option.count ?? 0}</small>
           </button>
         {/each}
       </div>
@@ -141,6 +145,9 @@
     {active || ''}
   </button>
 </div>
+<a class="accent inline-flex items-center min-h-11 mb-2" href="/tags">
+  {tr('Tags verwalten')} →
+</a>
 <div class="quick-strip" role="group" aria-label={tr('Schnellfilter')}>
   <select
     class:accent={params.has('missing')}

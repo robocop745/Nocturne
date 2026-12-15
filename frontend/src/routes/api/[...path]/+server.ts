@@ -2,9 +2,9 @@ import { env } from '$env/dynamic/private';
 import { error, type RequestHandler } from '@sveltejs/kit';
 
 const read =
-  /^(mixes|tags|admin\/search\/status|admin\/(?:users|issues|system)|admin\/whisparr(?:\/status)?|health|auth\/(?:me|sessions)|home|search|suggest|photos|(?:studios|performers)(?:\/\d+)?|scenes\/\d+(?:\/playback)?|media\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*(?:\.[a-zA-Z0-9]+)?)$/;
+  /^(labels|admin\/inventory|mixes|tags|admin\/search\/status|admin\/(?:users|issues|system)|admin\/whisparr(?:\/status)?|health|auth\/(?:me|sessions)|home|search|suggest|photos|(?:studios|performers)(?:\/\d+)?|scenes\/\d+(?:\/playback)?|media\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*(?:\.[a-zA-Z0-9]+)?)$/;
 const write =
-  /^(mixes(?:\/delete)?|admin\/(?:trickplay|users|previews|cache)|admin\/search\/reindex|webhooks\/whisparr|admin\/whisparr(?:\/(?:test|sync|scan|rotate))?|auth\/(?:login|logout|setup|activate|revoke|language)|scenes\/\d+\/(?:interaction|tags|stop))$/;
+  /^(labels|admin\/(?:inventory|curate)|mixes(?:\/delete)?|admin\/(?:trickplay|users|previews|cache)|admin\/search\/reindex|webhooks\/whisparr|admin\/whisparr(?:\/(?:test|sync|scan|rotate))?|auth\/(?:login|logout|setup|activate|revoke|language)|scenes\/\d+\/(?:interaction|tags|stop))$/;
 
 const proxy: RequestHandler = async ({
   request,
@@ -45,7 +45,10 @@ const proxy: RequestHandler = async ({
       redirect: 'error',
       signal: media
         ? request.signal
-        : AbortSignal.any([request.signal, AbortSignal.timeout(30000)]),
+        : AbortSignal.any([
+            request.signal,
+            AbortSignal.timeout(path === 'admin/curate' ? 250000 : 30000),
+          ]),
       body: post ? await request.arrayBuffer() : undefined,
     },
   ).catch(() => error(503, 'API nicht erreichbar'));

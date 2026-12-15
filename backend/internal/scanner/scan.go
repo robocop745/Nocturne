@@ -203,3 +203,55 @@ func Scan(ctx context.Context, base, path string, cache imaging.Cache) (Info, er
 	}
 	return m, nil
 }
+
+// Inspect only explicitly selected inventory entries. Never attach adjacent files implicitly.
+func Inspect(ctx context.Context, base string, paths []string, cache imaging.Cache) (Info, string, error) {
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return Info{}, "", err
+	}
+	defer root.Close()
+	sort.Slice(paths, func(i, j int) bool { return natural(paths[i], paths[j]) })
+	var result Info
+	var video string
+	for _, path := range paths {
+		if !strings.HasPrefix(path, "/media/") || filepath.Clean(path) != path {
+			return Info{}, "", Failure{path, "mapping"}
+		}
+		name := strings.TrimPrefix(path, "/media/")
+		// Inventory skips symlinks. Reject a replacement link even if it stays under the mount.
+		for part := name; part != "."; part = filepath.Dir(part) {
+			st, e := root.Lstat(part)
+			if e != nil || st.Mode()&os.ModeSymlink != 0 || part == name && !st.Mode().IsRegular() {
+				return Info{}, "", Failure{path, "read"}
+			}
+		}
+		f, e := root.Open(name)
+		if e != nil {
+			return Info{}, "", Failure{path, "read"}
+		}
+		info, e := probe(ctx, f)
+		if e != nil {
+			f.Close()
+			return Info{}, "", Failure{path, "ffprobe"}
+		}
+		switch strings.ToLower(filepath.Ext(name)) {
+		case ".jpeg", ".jpg", ".png", ".webp", ".avif":
+			thumb, e := cache.Convert(ctx, f, 400)
+			f.Close()
+			if e != nil {
+				return Info{}, "", Failure{path, "thumbnail"}
+			}
+			result.Pictures = append(result.Pictures, Picture{path, thumb, info.Width, info.Height, len(result.Pictures)})
+		default:
+			f.Close()
+			if video != "" || info.Duration <= 0 {
+				return Info{}, "", Failure{path, "metadata"}
+			}
+			video = path
+			info.Pictures = result.Pictures
+			result = info
+		}
+	}
+	return result, video, nil
+}

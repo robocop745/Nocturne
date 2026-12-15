@@ -28,7 +28,7 @@ func mixQuery(raw string) (string, error) {
 	for key, vs := range p {
 		switch key {
 		case "tag", "exclude", "performer", "studio", "height", "year", "include_tags", "exclude_tags", "performers", "studios", "resolution", "release_year":
-		case "q", "tag_mode", "performer_mode", "pictures", "unseen", "favorite", "has_pictures", "unwatched_only", "favorites_only", "missing", "min_year", "max_year", "min_duration", "max_duration", "duration":
+		case "manual", "q", "tag_mode", "performer_mode", "pictures", "unseen", "favorite", "has_pictures", "unwatched_only", "favorites_only", "missing", "min_year", "max_year", "min_duration", "max_duration", "duration":
 			if len(vs) != 1 {
 				return "", search.Invalid
 			}
