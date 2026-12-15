@@ -199,3 +199,75 @@ test('expired session, login, account roles and unavailable catalogue', async ({
   await expect(page.getByText(/Medien-API/)).toBeVisible();
   await expect(page.getByRole('link', { name: 'Admin' })).toHaveCount(0);
 });
+
+test.describe('language preferences', () => {
+  test.use({ locale: 'en-US' });
+  test('browser default, media names and account preference', async ({
+    page,
+  }) => {
+    await page.goto('/');
+    await expect(page.getByText('Continue watching')).toBeVisible();
+    await expect(
+      page.locator('.rail').first().getByText('Polarlicht'),
+    ).toBeVisible();
+    await page.goto('/scenes/3');
+    await expect(page.getByText('Blau', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Quality')).toBeVisible();
+    await page.getByRole('button', { name: /Resume/ }).click();
+    await expect
+      .poll(() => page.locator('video').evaluate((v) => v.currentTime))
+      .toBeGreaterThanOrEqual(5);
+    let language = '';
+    await page.route('**/api/auth/me', (route) =>
+      route.fulfill({ json: { role: 'admin', username: 'test', language } }),
+    );
+    await page.route('**/api/auth/language', (route) => {
+      language = route.request().postDataJSON().language;
+      return route.fulfill({ status: 204 });
+    });
+    await page.goto('/profile');
+    await page.getByLabel('Language').selectOption('de');
+    await expect(page.getByText('Profil & Sicherheit')).toBeVisible();
+    await page.goto('/');
+    await expect(page.getByText('Weiterschauen')).toBeVisible();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'de');
+  });
+  test('mobile issue list and rescan', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 815 });
+    await page.route('**/api/admin/**', (route) => {
+      const path = new URL(route.request().url()).pathname;
+      return route.fulfill({
+        json: path.endsWith('issues')
+          ? {
+              issues: [
+                {
+                  instance_id: 1,
+                  movie_id: 12,
+                  event: 'Rename',
+                  reason: 'ffprobe',
+                  path: '/media/Sommer.mp4',
+                  seen_at: '2026-01-02T03:04:05Z',
+                },
+              ],
+            }
+          : path.endsWith('status')
+            ? { running: false, scan: { running: false } }
+            : { streams: [] },
+      });
+    });
+    await page.goto('/admin');
+    await page.getByRole('button', { name: 'Issues' }).click();
+    await expect(
+      page.getByText('FFprobe could not analyze the file'),
+    ).toBeVisible();
+    await expect(page.getByText('/media/Sommer.mp4')).toBeVisible();
+    const scan = page.waitForRequest(
+      (r) => r.method() === 'POST' && r.url().endsWith('/whisparr/scan'),
+    );
+    await page.getByRole('button', { name: 'Scan library' }).click();
+    await scan;
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(375);
+  });
+});

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, jobError } from '$lib/i18n.svelte';
   import { onMount } from 'svelte';
   import { api, post, ApiError } from '$lib/catalog';
   let { scan }: { scan: boolean } = $props();
@@ -15,11 +16,11 @@
   };
   type Worker = { running: boolean; scan: Run };
   const stages: Record<string, string> = {
-    waiting: 'Wartet auf den Index',
-    scenes: 'Szenen',
-    performers: 'Performer',
-    swap: 'Indizes austauschen',
-    done: 'Indizes aktiviert',
+    waiting: tr('Wartet auf den Index'),
+    scenes: tr('Szenen'),
+    performers: tr('Performer'),
+    swap: tr('Indizes austauschen'),
+    done: tr('Indizes aktiviert'),
   };
   let run = $state<Run>(),
     occupied = $state(false),
@@ -46,7 +47,7 @@
       if (!signal.aborted)
         error =
           scan && e instanceof ApiError && e.status === 503
-            ? 'Whisparr nicht verfügbar. ENCRYPTION_KEY prüfen.'
+            ? tr('Whisparr nicht verfügbar. ENCRYPTION_KEY prüfen.')
             : (e as Error).message;
     }
   }
@@ -58,7 +59,7 @@
     } catch (e) {
       notice =
         e instanceof ApiError && e.status === 422
-          ? 'Lege zuerst unter Whisparr eine Instanz an.'
+          ? tr('Lege zuerst unter Whisparr eine Instanz an.')
           : (e as Error).message;
     } finally {
       await refresh();
@@ -77,40 +78,62 @@
   });
 </script>
 
-<section class="panel" aria-label={scan ? 'Bibliotheks-Scan' : 'Meilisearch'}>
-  <h2>{scan ? 'Bibliotheks-Scan' : 'Meilisearch'}</h2>
+<section
+  class="panel"
+  aria-label={scan ? tr('Bibliotheks-Scan') : 'Meilisearch'}
+>
+  <h2>{scan ? tr('Bibliotheks-Scan') : 'Meilisearch'}</h2>
   <p class="muted text-sm">
     {scan
-      ? 'Alle Whisparr-Instanzen, Videodateien und begleitenden Fotoordner prüfen.'
-      : 'Szenen und Performer aus PostgreSQL neu indizieren.'}
+      ? tr(
+          'Alle Whisparr-Instanzen, Videodateien und begleitenden Fotoordner prüfen.',
+        )
+      : tr('Szenen und Performer aus PostgreSQL neu indizieren.')}
   </p>
   {#if error}<p role="alert">{error}</p>
   {:else if run}
     <div aria-live="polite">
-      <strong class:accent={run.running} class:text-rose-300={!!run.error}>
+      <strong
+        class="badge"
+        class:good={!!run.finished_at && !run.error}
+        class:accent={run.running}
+        class:text-rose-300={!!run.error}
+      >
         {run.running
-          ? 'Läuft …'
+          ? tr('Läuft …')
           : run.error
-            ? 'Mit Fehlern beendet'
+            ? tr('Mit Fehlern beendet')
             : run.finished_at
-              ? 'Abgeschlossen'
-              : 'Noch kein Lauf'}
+              ? tr('Abgeschlossen')
+              : tr('Noch kein Lauf')}
       </strong>
+      {#if run.running}<progress
+          aria-label={scan ? tr('Bibliotheks-Scan') : 'Meilisearch'}
+          max={run.instances || 1}
+          value={scan && run.completed ? run.completed : undefined}
+        ></progress>{/if}
       {#if run.started_at}
         <p class="muted text-sm">
-          {run.finished_at ? 'Beendet' : 'Gestartet'} · {new Date(
+          {run.finished_at ? tr('Beendet') : tr('Gestartet')} · {new Date(
             run.finished_at ?? run.started_at,
-          ).toLocaleString('de-DE')}
+          ).toLocaleString(tr('de-DE'))}
         </p>
         {#if scan}
-          <p>{run.processed} Szenen · {run.failed} Fehler</p>
-          <p>{run.completed} von {run.instances} Instanzen geprüft</p>
+          <p>{run.processed} {tr('Szenen ·')} {run.failed} {tr('Fehler')}</p>
+          <p>
+            {run.completed}
+            {tr('von')}
+            {run.instances}
+            {tr('Instanzen geprüft')}
+          </p>
         {:else}
-          <p>{run.processed} Dokumente · {stages[run.stage ?? '']}</p>
+          <p>{run.processed} {tr('Dokumente ·')} {stages[run.stage ?? '']}</p>
         {/if}
-        {#if run.error}<p role="alert">{run.error}</p>{/if}
+        {#if run.error}<p role="alert">{jobError(run.error)}</p>{/if}
       {/if}
-      {#if occupied && !run.running}<p>Webhook wird verarbeitet.</p>{/if}
+      {#if occupied && !run.running}<p>
+          {tr('Webhook wird verarbeitet.')}
+        </p>{/if}
     </div>
   {/if}
   {#if notice}<p role="alert">{notice}</p>{/if}
@@ -119,6 +142,6 @@
     disabled={sending || !run || run.running || occupied || !!error}
     onclick={start}
   >
-    {scan ? 'Bibliothek scannen' : 'Meilisearch neu indizieren'}
+    {scan ? tr('Bibliothek scannen') : tr('Meilisearch neu indizieren')}
   </button>
 </section>

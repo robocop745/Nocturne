@@ -33,7 +33,12 @@ sw.addEventListener('fetch', (event) => {
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req).catch(
-        async () => (await caches.match('/offline.html')) || Response.error(),
+        async () =>
+          (await caches.match(
+            sw.navigator.language.startsWith('en')
+              ? '/offline-en.html'
+              : '/offline.html',
+          )) || Response.error(),
       ),
     );
   } else if (!url.search && assets.has(url.pathname)) {

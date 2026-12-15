@@ -26,7 +26,8 @@ type Manager struct {
 type job struct {
 	mode, quality string
 	id, dir       string
-	scene         int64
+	owner, scene  int64
+	mbps          int
 	last          time.Time
 	cancel        context.CancelFunc
 	done          chan struct{}
@@ -78,12 +79,36 @@ func (m *Manager) stop(client string) {
 	}
 }
 func (m *Manager) Stop(client string) { m.mu.Lock(); defer m.mu.Unlock(); m.stop(client) }
+
+var ErrLimit = errors.New("transcode limit reached")
+
+func (m *Manager) StopOwner(owner int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for client, j := range m.jobs {
+		if j.owner == owner {
+			m.stop(client)
+		}
+	}
+}
 func (m *Manager) Start(client string, s Source, q string, offset float64) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.stop(client)
 	if s.Mode(q) == "direct" {
 		return "", nil
+	}
+	q = s.Limit(q)
+	if s.Mode(q) == "transcode" && s.MaxTranscodes > 0 {
+		count := 0
+		for _, j := range m.jobs {
+			if j.owner == s.Owner && j.mode == "transcode" {
+				count++
+			}
+		}
+		if count >= s.MaxTranscodes {
+			return "", ErrLimit
+		}
 	}
 	if len(m.jobs) >= 8 {
 		return "", errors.New("capacity reached")
@@ -96,9 +121,21 @@ func (m *Manager) Start(client string, s Source, q string, offset float64) (stri
 		return "", e
 	}
 	ctx, cancel := context.WithCancel(m.ctx)
-	j := &job{mode: s.Mode(q), quality: q, id: rand.Text(), scene: s.ID, dir: dir, last: time.Now(), cancel: cancel, done: make(chan struct{}), ready: make(chan struct{})}
+	j := &job{owner: s.Owner, mbps: s.Mbps, mode: s.Mode(q), quality: q, id: rand.Text(), scene: s.ID, dir: dir, last: time.Now(), cancel: cancel, done: make(chan struct{}), ready: make(chan struct{})}
 	m.jobs[client] = j
-	go m.run(ctx, j, s, q, offset)
+	go func() {
+		m.run(ctx, j, s, q, offset)
+		select {
+		case <-j.ready:
+			return
+		default:
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.jobs[client] == j {
+			m.stop(client)
+		}
+	}()
 	return j.id, nil
 }
 func (m *Manager) run(ctx context.Context, j *job, s Source, q string, offset float64) {
@@ -118,6 +155,13 @@ func (m *Manager) run(ctx context.Context, j *job, s Source, q string, offset fl
 			encoders = append([]string{"nvenc-hdr"}, encoders...)
 		}
 	}
+	if s.Codec == "hevc" && j.mode == "transcode" {
+		var preferred []string
+		for _, enc := range encoders {
+			preferred = append(preferred, enc+"-hevc")
+		}
+		encoders = append(preferred, encoders...)
+	}
 	for _, enc := range encoders {
 		if ctx.Err() != nil {
 			return
@@ -130,12 +174,13 @@ func (m *Manager) run(ctx context.Context, j *job, s Source, q string, offset fl
 		if e != nil {
 			return
 		}
+		enc, hevc := strings.CutSuffix(enc, "-hevc")
 		encoder, hdr := strings.CutSuffix(enc, "-hdr")
 		trc := ""
 		if hdr {
 			trc = transfer
 		}
-		cmd := exec.CommandContext(ctx, "ffmpeg", args(q, encoder, offset, trc)...)
+		cmd := exec.CommandContext(ctx, "ffmpeg", encodeArgs(q, encoder, offset, trc, s.Mbps, hevc)...)
 		cmd.Dir = dir
 		cmd.ExtraFiles = []*os.File{f}
 		e = cmd.Start()
@@ -173,6 +218,14 @@ func (m *Manager) run(ctx context.Context, j *job, s Source, q string, offset fl
 	}
 }
 
+func (m *Manager) Codec(ctx context.Context, client, id string, scene int64) string {
+	dir, _ := m.readyDir(ctx, client, id, scene)
+	if strings.HasSuffix(dir, "-hevc") {
+		return "hevc"
+	}
+	return "h264"
+}
+
 // Encoder reports the first successfully published rendition, including fallback.
 func (m *Manager) Encoder(ctx context.Context, client, id string, scene int64) (string, error) {
 	dir, e := m.readyDir(ctx, client, id, scene)
@@ -184,6 +237,18 @@ func (m *Manager) Encoder(ctx context.Context, client, id string, scene int64) (
 	}
 	return "nvenc", nil
 }
+
+// Recheck caps on signed segments too, including a request racing a policy update.
+func (m *Manager) Allowed(client, id string, s Source) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	j := m.jobs[client]
+	if j == nil || j.id != id {
+		return false
+	}
+	return j.owner == s.Owner && s.Limit(j.quality) == j.quality && (s.Mbps == 0 || j.mbps > 0 && j.mbps <= s.Mbps)
+}
+
 func (m *Manager) Asset(ctx context.Context, client, id string, scene int64, name string) (*os.File, error) {
 	dir, e := m.readyDir(ctx, client, id, scene)
 	if e != nil {

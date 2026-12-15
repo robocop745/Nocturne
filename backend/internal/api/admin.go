@@ -29,9 +29,12 @@ func (s *server) adminRoutes(r chi.Router) {
 				next.ServeHTTP(w, r)
 			})
 		})
+		a.Get("/api/admin/issues", func(w http.ResponseWriter, r *http.Request) {
+			jsonRow(w, r, s.db, `SELECT json_build_object('issues',coalesce(json_agg(i),'[]')) FROM (SELECT * FROM media_issues ORDER BY seen_at DESC LIMIT 500) i`)
+		})
 		a.Get("/api/admin/users", func(w http.ResponseWriter, r *http.Request) {
 			jsonRow(w, r, s.db, `SELECT json_build_object('users',(SELECT json_agg(a) FROM
- (SELECT id,username,role,enabled,whitelist_enabled AS whitelist,totp_secret IS NOT NULL AS mfa,
+ (SELECT id,username,role,enabled,max_mbps,mobile_mbps,max_height,max_transcodes,output_codec,whitelist_enabled AS whitelist,totp_secret IS NOT NULL AS mfa,
  ARRAY(SELECT tag_id FROM user_tag_rules WHERE user_id=u.id AND policy='allow') AS allowed,
  ARRAY(SELECT tag_id FROM user_tag_rules WHERE user_id=u.id AND policy='deny') AS blocked
  FROM users u ORDER BY lower(username)) a),
@@ -73,6 +76,11 @@ func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 		Username, Role, Password string
 		Enabled, Whitelist       *bool
 		Allowed, Blocked         []int64
+		Mbps                     *int    `json:"max_mbps"`
+		Mobile                   *int    `json:"mobile_mbps"`
+		Height                   *int    `json:"max_height"`
+		Streams                  *int    `json:"max_transcodes"`
+		Codec                    *string `json:"output_codec"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -146,6 +154,13 @@ func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(409)
 		return
 	}
+	res, err := tx.ExecContext(ctx, `UPDATE users SET max_mbps=coalesce($2,max_mbps),mobile_mbps=coalesce($3,mobile_mbps),max_height=coalesce($4,max_height),max_transcodes=coalesce($5,max_transcodes),output_codec=coalesce($6,output_codec)
+ WHERE id=$1 AND (max_mbps,mobile_mbps,max_height,max_transcodes,output_codec) IS DISTINCT FROM (coalesce($2,max_mbps),coalesce($3,mobile_mbps),coalesce($4,max_height),coalesce($5,max_transcodes),coalesce($6,output_codec))`, in.ID, in.Mbps, in.Mobile, in.Height, in.Streams, in.Codec)
+	if err != nil {
+		w.WriteHeader(400)
+		return
+	}
+	changed, _ := res.RowsAffected()
 	for policy, ids := range map[string][]int64{"allow": in.Allowed, "deny": in.Blocked} {
 		for _, id := range ids {
 			res, err := tx.ExecContext(ctx, "INSERT INTO user_tag_rules SELECT $1,id,$3 FROM tags WHERE source='stashdb' AND id=$2", in.ID, id, policy)
@@ -162,6 +177,9 @@ func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 	if tx.Commit() != nil {
 		w.WriteHeader(503)
 		return
+	}
+	if changed > 0 && s.streams != nil {
+		s.streams.StopOwner(in.ID)
 	}
 	log.Printf("audit actor=%d updated_user=%d ip=%s", u.ID, in.ID, s.clientIP(r))
 	w.WriteHeader(204)

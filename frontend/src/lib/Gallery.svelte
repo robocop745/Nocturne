@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '$lib/i18n.svelte';
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Download from '@lucide/svelte/icons/download';
@@ -88,7 +89,10 @@
 <svelte:window onkeydown={key} />
 <div class="masonry">
   {#each photos as p, i}
-    <button aria-label="Bild {i + 1} öffnen" onclick={() => show(i)}>
+    <button
+      aria-label="{tr('Bild')} {i + 1} {tr('öffnen')}"
+      onclick={() => show(i)}
+    >
       <img
         src={p.thumbnail}
         width={p.width}
@@ -105,7 +109,7 @@
     active = false;
     interval = 0;
   }}
-  aria-label="Bildbetrachter"
+  aria-label={tr('Bildbetrachter')}
 >
   {#if active}
     <div
@@ -114,11 +118,11 @@
       ontouchmove={drag}
       ontouchend={end}
       role="group"
-      aria-label="Bild"
+      aria-label={tr('Bild')}
     >
       {#key photo.id}<img
           src={photo.original}
-          alt="Bild {index + 1}"
+          alt="{tr('Bild')} {index + 1}"
           style:transform={'translate(' +
             x +
             'px,' +
@@ -130,32 +134,37 @@
     </div>
     <div class="bar">
       <span>{index + 1} / {photos.length}</span>
-      <select aria-label="Diashow" bind:value={interval}>
-        <option value={0}>Diashow</option>{#each [3, 5, 10, 20] as sec}<option
-            value={sec}
-          >
+      <select aria-label={tr('Diashow')} bind:value={interval}>
+        <option value={0}>
+          {tr('Diashow')}
+        </option>{#each [3, 5, 10, 20] as sec}<option value={sec}>
             {sec} s
           </option>{/each}
       </select>
       <button
-        aria-label="Verkleinern"
+        aria-label={tr('Verkleinern')}
         class="icon"
         onclick={() => scale(zoom / 1.5)}
       >
         <ZoomOut />
       </button>
       <button
-        aria-label="Vergrößern"
+        aria-label={tr('Vergrößern')}
         class="icon"
         onclick={() => scale(zoom * 1.5)}
       >
         <ZoomIn />
       </button>
-      <a class="icon" aria-label="Herunterladen" href={photo.original} download>
+      <a
+        class="icon"
+        aria-label={tr('Herunterladen')}
+        href={photo.original}
+        download
+      >
         <Download />
       </a>
       <button
-        aria-label="Schließen"
+        aria-label={tr('Schließen')}
         class="icon"
         onclick={() => dialog.close()}
       >
@@ -164,14 +173,14 @@
     </div>
     <button
       class="prev icon"
-      aria-label="Vorheriges Bild"
+      aria-label={tr('Vorheriges Bild')}
       onclick={() => move(-1)}
     >
       <ChevronLeft />
     </button>
     <button
       class="next icon"
-      aria-label="Nächstes Bild"
+      aria-label={tr('Nächstes Bild')}
       onclick={() => move(1)}
     >
       <ChevronRight />

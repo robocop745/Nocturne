@@ -11,7 +11,7 @@ const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH,
 });
 try {
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: 'de-DE' });
   await page.context().addCookies([
     {
       name: 'nocturne_session',

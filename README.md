@@ -8,6 +8,7 @@ Nocturne ist eine selbst gehostete Streaming- und Fotogalerie-Plattform für **W
 - **Fotos** – Neben einer Videodatei erkennt der Scan die Ordner `Pictures`, `Photos`, `Images` und `Gallery`, unabhängig von der Großschreibung. Die Galerie bietet WebP-Vorschauen, eine Vollbildansicht und den Download des Originals.
 - **Video** – Direct Play für kompatible MP4-Dateien, HLS-Remux für H.264 mit ungeeignetem Container oder Tonformat und H.264-Transcoding für HEVC/H.265 oder eine gewählte Qualitätsstufe. Trickplay zeigt beim Spulen Vorschaubilder.
 - **Konten und Rechte** – Persönliche Favoriten, Bewertungen, Verlauf und eigene Tags. Rollen und Tag-Regeln steuern den Zugriff. TOTP mit einmaligen Wiederherstellungscodes kann für Admins oder alle Konten verpflichtend sein.
+- **Bedienung** – Dunkle Oberfläche mit Play-Overlay, Fortschrittsanzeige und „Fortsetzen“ auf der Szenenseite. Unter **Profil → Sprache** lässt sich Deutsch oder Englisch für alle Geräte des Kontos wählen. Ohne Auswahl gilt die Browsersprache mit Deutsch als Rückfall. Titel und Namen aus der Bibliothek bleiben unverändert.
 
 ## Schnellstart mit Docker Compose
 
@@ -70,9 +71,15 @@ Trage im Formular **Whisparr-Pfad** `/data/media` und **Nocturne-Pfad** `/media`
 | `TRANSCODER_HWACCEL` | `cpu` verwendet libx264. `auto` oder `nvenc` prüft NVIDIA mit einem Test-Encode und fällt bei fehlendem GPU-Zugriff auf CPU zurück |
 | `NVIDIA_VISIBLE_DEVICES` | Nur für das optionale NVIDIA-Overlay. GPU-UUID aus `nvidia-smi -L` |
 
+### Medien prüfen und Wiedergabe begrenzen
+
+- Unter **Administration → System** zeigen Status, Zähler und Fortschrittsbalken den Bibliotheks-Scan und Reindex. **Meldungen** zeigt die letzten 500 offenen Probleme mit Zeitpunkt, Pfad oder Objekt und Ursache. Prüfe bei fehlender Zuordnung die Whisparr-Bibliothek, das Path-Mapping und die Leserechte. Starte dort anschließend **Bibliothek scannen**. Der Abgleich liest auch die Foto-Unterordner und verändert keine Medien.
+- Unter **Administration → Konten** kannst du je Konto die Bitrate in Mbit/s, die maximale Bildhöhe und die parallelen Transcodes festlegen. Beispielsweise begrenzen 6 Mbit/s allgemein, 2 Mbit/s mobil, 720p und ein Transcode die Wiedergabe auch bei angefordertem Original. 0 bedeutet kein zusätzliches Kontolimit. Serverseitig sind insgesamt acht HLS-Sitzungen möglich.
+- Das mobile Limit kann die allgemeine Grenze nur senken. Da die Geräteerkennung von Browserangaben abhängt, setze für eine verbindliche Obergrenze immer den allgemeinen Wert. Bitraten begrenzen den Encoder. Beim Puffern können kurzzeitig mehr Daten übertragen werden.
+
 ### HEVC und optionales NVIDIA-NVENC
 
-HEVC Main und Main 10 werden als Quellen unterstützt. Für Browser liefert Nocturne H.264/HLS in 8 Bit mit 4:2:0-Farbabtastung. Markierte PQ- und HLG-Quellen werden mit FFmpeg für SDR aufbereitet. Eine HEVC-Ausgabe ist nicht vorgesehen, weil die Unterstützung je nach Browser, Betriebssystem und Decoder variiert.
+HEVC Main und Main 10 werden als Quellen unterstützt. Für Browser liefert Nocturne H.264/HLS in 8 Bit mit 4:2:0-Farbabtastung. Markierte PQ- und HLG-Quellen werden mit FFmpeg für SDR aufbereitet. Unter **Administration → Konten → Wiedergabe** lässt sich für Transcodes optional HEVC bevorzugen. Der Player versucht es nur bei gemeldeter Unterstützung für natives HLS und HEVC. Andernfalls bleibt es bei H.264. HEVC auf der CPU benötigt deutlich mehr Rechenzeit.
 
 Für NVIDIA zuerst Treiber und NVIDIA Container Toolkit installieren, in der Datei `TRANSCODER_HWACCEL=nvenc` sowie die GPU-UUID setzen und aus `deploy` starten.
 

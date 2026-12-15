@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, jobError } from '$lib/i18n.svelte';
   import { onMount } from 'svelte';
   import { api, post } from '$lib/catalog';
   import { resource } from '$lib/resource.svelte';
@@ -45,21 +46,23 @@
   async function copy(value: string) {
     try {
       await navigator.clipboard.writeText(value);
-      message = 'Kopiert.';
+      message = tr('Kopiert.');
     } catch {
-      message = 'Bitte den Wert manuell kopieren.';
+      message = tr('Bitte den Wert manuell kopieren.');
     }
   }
   async function run(action: string, id = 0) {
     if (
       action === 'rotate' &&
-      !confirm('Bisherigen Webhook-Token sofort ungültig machen?')
+      !confirm(tr('Bisherigen Webhook-Token sofort ungültig machen?'))
     )
       return;
     if (
       action === 'delete' &&
       !confirm(
-        'Instanz mit allen Szenen und dem zugehörigen Verlauf aus der Datenbank löschen?',
+        tr(
+          'Instanz mit allen Szenen und dem zugehörigen Verlauf aus der Datenbank löschen?',
+        ),
       )
     )
       return;
@@ -76,14 +79,14 @@
         if (result.webhook_token) token = result.webhook_token;
         key = '';
         instance = undefined;
-        message = 'Instanz gespeichert.';
+        message = tr('Instanz gespeichert.');
         list.retry();
       } else if (action === 'delete') {
         await api(path + '?id=' + id, { method: 'DELETE' });
         instance = undefined;
         key = '';
         list.retry();
-        message = 'Instanz gelöscht.';
+        message = tr('Instanz gelöscht.');
       } else {
         const result = await post<Result>(
           path + '/' + action,
@@ -92,10 +95,10 @@
         if (result?.webhook_token) token = result.webhook_token;
         message =
           action === 'test'
-            ? 'Verbindung erfolgreich.'
+            ? tr('Verbindung erfolgreich.')
             : action === 'sync'
-              ? 'Vollimport gestartet.'
-              : 'Token erneuert.';
+              ? tr('Vollimport gestartet.')
+              : tr('Token erneuert.');
         status.retry();
       }
     } catch (e) {
@@ -109,49 +112,62 @@
 <section class="panel">
   <div class="row flex-wrap">
     <h2>Whisparr v3</h2>
-    <button class="primary" onclick={() => edit()}>Instanz anlegen</button>
+    <button class="primary" onclick={() => edit()}>
+      {tr('Instanz anlegen')}
+    </button>
   </div>
   <Status source={list} />
   {#each list.data ?? [] as item}
     <strong>{item.url}</strong>
     <div class="actions">
-      <button class="soft" onclick={() => edit(item)}>Bearbeiten</button>
+      <button class="soft" onclick={() => edit(item)}>
+        {tr('Bearbeiten')}
+      </button>
       <button
         class="soft"
         disabled={busy || status.data?.running}
         onclick={() => run('sync', item.id)}
       >
-        Full-Sync
+        {tr('Full-Sync')}
       </button>
       <button
         class="soft"
         disabled={busy}
         onclick={() => run('rotate', item.id)}
       >
-        Token erneuern
+        {tr('Token erneuern')}
       </button>
       <button
         class="soft text-rose-300"
         disabled={busy}
         onclick={() => run('delete', item.id)}
       >
-        Löschen
+        {tr('Löschen')}
       </button>
     </div>
   {/each}
   {#if status.data?.scan.finished_at && !status.data.scan.running}
     <p>
-      Letzter Scan · {new Date(status.data.scan.finished_at).toLocaleString(
-        'de-DE',
-      )} · {status.data.scan.processed} verarbeitet · {status.data.scan.failed} Fehler
+      {tr('Letzter Scan ·')}
+      {new Date(status.data.scan.finished_at).toLocaleString(tr('de-DE'))} · {status
+        .data.scan.processed}
+      {tr('verarbeitet ·')}
+      {status.data.scan.failed}
+      {tr('Fehler')}
     </p>
   {/if}
   {#if status.data}<p class="muted">
-      {status.data.running ? 'Import läuft' : 'Letzter Auftrag'} · {status.data
-        .processed} verarbeitet · {status.data.queued} ausstehend · {status.data
-        .failed} Fehler
+      {status.data.running ? tr('Import läuft') : tr('Letzter Auftrag')} · {status
+        .data.processed}
+      {tr('verarbeitet ·')}
+      {status.data.queued}
+      {tr('ausstehend ·')}
+      {status.data.failed}
+      {tr('Fehler')}
     </p>
-    {#if status.data.error}<p role="alert">{status.data.error}</p>{/if}{/if}
+    {#if status.data.error}<p role="alert">
+        {jobError(status.data.error)}
+      </p>{/if}{/if}
 </section>
 {#if instance}
   <form
@@ -162,7 +178,7 @@
     }}
   >
     <label>
-      Instanz-URL<input
+      {tr('Instanz-URL')}<input
         type="url"
         required
         placeholder="http://whisparr:6969"
@@ -170,21 +186,21 @@
       />
     </label>
     <label>
-      API-Key<input
+      {tr('API-Key')}<input
         type="password"
         autocomplete="new-password"
         required={!instance.id}
-        placeholder={instance.id ? 'Leer lassen bei unveränderter URL' : ''}
+        placeholder={instance.id ? tr('Leer lassen bei unveränderter URL') : ''}
         bind:value={key}
       />
     </label>
-    <h3>Pfadzuordnungen</h3>
+    <h3>{tr('Pfadzuordnungen')}</h3>
     {#each instance.mappings as map, i}
       <div class="pair">
         <label>
-          Whisparr-Pfad<input required bind:value={map.from} />
+          {tr('Whisparr-Pfad')}<input required bind:value={map.from} />
         </label><label>
-          Nocturne-Pfad<input required bind:value={map.to} />
+          {tr('Nocturne-Pfad')}<input required bind:value={map.to} />
         </label>
       </div>
       <button
@@ -192,7 +208,7 @@
         class="soft"
         onclick={() => instance?.mappings.splice(i, 1)}
       >
-        Zuordnung entfernen
+        {tr('Zuordnung entfernen')}
       </button>
     {/each}
     <button
@@ -200,7 +216,7 @@
       class="soft"
       onclick={() => instance?.mappings.push({ from: '', to: '/media' })}
     >
-      Pfad hinzufügen
+      {tr('Pfad hinzufügen')}
     </button>
     <div class="actions">
       <button
@@ -209,9 +225,9 @@
         disabled={busy}
         onclick={() => run('test')}
       >
-        Verbindung testen
+        {tr('Verbindung testen')}
       </button>
-      <button disabled={busy} class="primary">Instanz speichern</button>
+      <button disabled={busy} class="primary">{tr('Instanz speichern')}</button>
     </div>
   </form>
 {/if}
@@ -219,18 +235,19 @@
 <section class="panel">
   <h2>Webhook</h2>
   <code>{hook}</code><button class="soft" onclick={() => copy(hook)}>
-    URL kopieren
+    {tr('URL kopieren')}
   </button>
   <p class="muted">
-    Sende den Token im Header X-Webhook-Token. Er wird nur bei Erstellung oder
-    Rotation angezeigt.
+    {tr(
+      'Sende den Token im Header X-Webhook-Token. Er wird nur bei Erstellung oder Rotation angezeigt.',
+    )}
   </p>
   {#if token}<code class="break-all">{token}</code>
     <div class="actions">
       <button class="soft" onclick={() => copy(token)}>
-        Token kopieren
+        {tr('Token kopieren')}
       </button><button class="soft" onclick={() => (token = '')}>
-        Ausblenden
+        {tr('Ausblenden')}
       </button>
     </div>{/if}
 </section>

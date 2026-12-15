@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '$lib/i18n.svelte';
   import Heart from '@lucide/svelte/icons/heart';
   import Star from '@lucide/svelte/icons/star';
   import Plus from '@lucide/svelte/icons/plus';
@@ -9,6 +10,8 @@
   import { post, type Detail, type Tag, time } from './catalog';
   let { scene, start, setId }: { scene: Detail; start: number; setId: number } =
     $props();
+  let player: Player;
+  let resumed = $state(false);
   let saving = $state(false),
     message = $state(''),
     tag = $state(''),
@@ -16,9 +19,9 @@
     rating = $state(0),
     tags = $state<Tag[]>([]);
   const groups = {
-    stashdb: 'Inhalt',
+    stashdb: tr('Inhalt'),
     whisparr: 'Whisparr',
-    custom: 'Meine Tags',
+    custom: tr('Meine Tags'),
   };
   onMount(async () => {
     favorite = scene.favorite;
@@ -50,13 +53,32 @@
   }
 </script>
 
-<Player {scene} {start} />
+<Player bind:this={player} {scene} {start} />
+{#if !resumed && !start && scene.progress_seconds > 0 && scene.progress_seconds < scene.duration_seconds}
+  <div class="resume-strip">
+    <button
+      class="primary"
+      onclick={() => {
+        resumed = true;
+        player.resume();
+      }}
+    >
+      {tr('Fortsetzen ·')}
+      {time(scene.progress_seconds)}
+    </button>
+    <progress
+      aria-label={tr('Fortschritt')}
+      value={scene.progress_seconds}
+      max={scene.duration_seconds}
+    ></progress>
+  </div>
+{/if}
 <div class="row flex-wrap gap-3 mt-6">
   <h1 class="!mb-0">{scene.title}</h1>
   <div class="flex items-center">
     <button
       class="icon mr-3"
-      aria-label="Favorit"
+      aria-label={tr('Favorit')}
       aria-pressed={favorite}
       disabled={saving}
       onclick={() => update({ favorite: !favorite })}
@@ -68,7 +90,7 @@
     </button>
     {#each [1, 2, 3, 4, 5] as n}<button
         class="py-2 px-1"
-        aria-label="{n} Sterne"
+        aria-label="{n} {tr('Sterne')}"
         aria-pressed={rating === n}
         disabled={saving}
         onclick={() => update({ rating: n === rating ? null : n })}
@@ -81,7 +103,7 @@
       </button>{/each}
   </div>
 </div>
-<p class="muted mt-2">
+<p class="muted mt-2 technical">
   {#if scene.studio}<a class="accent" href="/studios/{scene.studio.id}">
       {scene.studio.name}
     </a> ·
@@ -96,7 +118,8 @@
     .join(' · ')}
 </p>
 {#if scene.has_pictures}<a href="#gallery" class="soft mt-5">
-    <Camera size={17} />Foto-Galerie ({scene.picture_count} Bilder)
+    <Camera size={17} />{tr('Foto-Galerie (')}{scene.picture_count}
+    {tr('Bilder)')}
   </a>{/if}
 <div class="flex flex-wrap gap-5 my-7">
   {#each scene.performers as p}
@@ -111,45 +134,48 @@
     </a>
   {/each}
 </div>
-{#each Object.entries(groups) as [key, title]}
-  {@const entries = tags.filter((t) => t.source === key)}
-  {#if entries.length}
-    <div class="mb-4">
-      <strong>{title}</strong>
-      <div class="pills">
-        {#each entries as t}<a href="/library?tag={t.id}">{t.name}</a>{/each}
+<section class="tag-groups">
+  {#each Object.entries(groups) as [key, title]}
+    {@const entries = tags.filter((t) => t.source === key)}
+    {#if entries.length}
+      <div class="mb-4">
+        <strong>{title}</strong>
+        <div class="pills">
+          {#each entries as t}<a href="/library?tag={t.id}">{t.name}</a>{/each}
+        </div>
       </div>
-    </div>
-  {/if}
-{/each}
-{#if scene.can_tag}
-  <form
-    class="flex gap-2 max-w-sm"
-    onsubmit={(e) => {
-      e.preventDefault();
-      if (tag.trim()) update({ name: tag.trim() });
-    }}
-  >
-    <input
-      aria-label="Eigener Tag"
-      placeholder="Eigener Tag"
-      bind:value={tag}
-      maxlength="64"
-      required
-    />
-    <button
-      class="soft"
-      aria-label="Tag hinzufügen"
-      disabled={saving || !tag.trim()}
+    {/if}
+  {/each}
+  {#if scene.can_tag}
+    <form
+      class="flex gap-2 max-w-sm"
+      onsubmit={(e) => {
+        e.preventDefault();
+        if (tag.trim()) update({ name: tag.trim() });
+      }}
     >
-      <Plus size={18} />
-    </button>
-  </form>
-{/if}
+      <input
+        aria-label={tr('Eigener Tag')}
+        placeholder={tr('Eigener Tag')}
+        bind:value={tag}
+        maxlength="64"
+        required
+      />
+      <button
+        class="soft"
+        aria-label={tr('Tag hinzufügen')}
+        disabled={saving || !tag.trim()}
+      >
+        <Plus size={18} />
+      </button>
+    </form>
+  {/if}
+</section>
 {#if message}<p role="alert">{message}</p>{/if}
 {#if scene.has_pictures}
   <h2 class="mt-10" id="gallery">
-    Foto-Galerie ({scene.picture_count} Bilder)
+    {tr('Foto-Galerie (')}{scene.picture_count}
+    {tr('Bilder)')}
   </h2>
   {#each scene.sets as set}
     <section id="set-{set.id}" class="mt-6">

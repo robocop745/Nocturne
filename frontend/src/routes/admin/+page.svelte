@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { tr } from '$lib/i18n.svelte';
   import { onMount } from 'svelte';
   import { api, post } from '$lib/catalog';
   import { resource } from '$lib/resource.svelte';
   import Status from '$lib/Status.svelte';
   import JobPanel from './JobPanel.svelte';
+  import Issues from './Issues.svelte';
   import Accounts from './Accounts.svelte';
   import Whisparr from './Whisparr.svelte';
   let tab = $state('System'),
@@ -37,7 +39,7 @@
   async function start(path: string) {
     if (
       path === 'cache' &&
-      !confirm('Alle HLS-Sitzungen beenden und deren Cache löschen?')
+      !confirm(tr('Alle HLS-Sitzungen beenden und deren Cache löschen?'))
     )
       return;
     busy = true;
@@ -45,7 +47,9 @@
     try {
       await post('admin/' + path, {});
       message =
-        path === 'cache' ? 'HLS-Sitzungen beendet.' : 'Auftrag angenommen.';
+        path === 'cache'
+          ? tr('HLS-Sitzungen beendet.')
+          : tr('Auftrag angenommen.');
       await refresh();
     } catch (e) {
       message = (e as Error).message;
@@ -58,7 +62,7 @@
 <div class="manage">
   <h1>Administration</h1>
   <div class="actions">
-    {#each ['System', 'Konten', 'Whisparr'] as name}<button
+    {#each ['System', tr('Konten'), 'Whisparr', tr('Meldungen')] as name}<button
         class="soft"
         aria-pressed={tab === name}
         onclick={() => (tab = name)}
@@ -69,7 +73,7 @@
   {#if tab === 'System'}
     <section class="panel">
       <div class="row flex-wrap">
-        <h2>Systemstatus</h2>
+        <h2>{tr('Systemstatus')}</h2>
         <button
           class="soft"
           onclick={() => {
@@ -77,14 +81,18 @@
             refresh();
           }}
         >
-          Aktualisieren
+          {tr('Aktualisieren')}
         </button>
       </div>
       <Status source={health} />
       {#each Object.entries(health.data ?? {}) as [key, ok]}
         <div class="row">
-          <strong>{key}</strong><span class:text-emerald-300={ok}>
-            {ok ? 'Erreichbar' : 'Ausgefallen'}
+          <strong>{key}</strong><span
+            class="badge"
+            class:good={ok}
+            class:bad={!ok}
+          >
+            {ok ? tr('Erreichbar') : tr('Ausgefallen')}
           </span>
         </div>
       {/each}
@@ -92,25 +100,26 @@
       {#if system}
         <div class="row">
           <strong>NVIDIA NVENC</strong><span>
-            {system.nvenc ? 'Verfügbar' : 'Inaktiv · CPU'}
+            {system.nvenc ? tr('Verfügbar') : tr('Inaktiv · CPU')}
           </span>
         </div>
         <div class="row">
-          <strong>2FA-Pflicht</strong><span>
+          <strong>{tr('2FA-Pflicht')}</strong><span>
             {system.require_all
-              ? 'Alle Konten'
+              ? tr('Alle Konten')
               : system.require_admins
-                ? 'Administratoren'
+                ? tr('Administratoren')
                 : 'Optional'}
           </span>
         </div>
       {/if}
     </section>
     <section class="panel">
-      <h2>Aktive Streams · {system?.streams.length ?? 0}</h2>
+      <h2>{tr('Aktive Streams ·')} {system?.streams.length ?? 0}</h2>
       <p class="muted text-sm">
-        Laufende Direct-Play-Übertragungen und HLS-Sitzungen der letzten drei
-        Minuten. Aktualisierung alle fünf Sekunden.
+        {tr(
+          'Laufende Direct-Play-Übertragungen und HLS-Sitzungen der letzten drei Minuten. Aktualisierung alle fünf Sekunden.',
+        )}
       </p>
       {#each system?.streams ?? [] as stream}
         <div class="row">
@@ -125,14 +134,14 @@
             ? 'Original'
             : stream.quality + 'p'}
         </div>
-      {:else}<p>Keine aktiven Übertragungen</p>{/each}
+      {:else}<p>{tr('Keine aktiven Übertragungen')}</p>{/each}
     </section>
     <div class="pair">
       <JobPanel scan={true} />
       <JobPanel scan={false} />
     </div>
     <section class="panel">
-      <h2>Wartung</h2>
+      <h2>{tr('Wartung')}</h2>
       <div class="actions">
         <button
           class="soft"
@@ -140,19 +149,19 @@
           onclick={() => start('previews')}
         >
           {system?.maintenance
-            ? 'Prüfung läuft …'
-            : 'Fehlende Thumbnails und Trickplay erzeugen'}
+            ? tr('Prüfung läuft …')
+            : tr('Fehlende Thumbnails und Trickplay erzeugen')}
         </button>
         <button
           class="soft text-rose-300"
           disabled={busy}
           onclick={() => start('cache')}
         >
-          Transcode-Cache leeren
+          {tr('Transcode-Cache leeren')}
         </button>
       </div>
       <p role="status">{message}</p>
     </section>
-  {:else if tab === 'Konten'}<Accounts />
-  {:else}<Whisparr />{/if}
+  {:else if tab === tr('Konten')}<Accounts />
+  {:else if tab === tr('Meldungen')}<Issues />{:else}<Whisparr />{/if}
 </div>

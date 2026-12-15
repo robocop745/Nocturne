@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr, initLanguage } from '$lib/i18n.svelte';
   import '../app.css';
   import { onMount } from 'svelte';
   import { page } from '$app/state';
@@ -33,16 +34,16 @@
   let slim = $state(false),
     menu = $state<HTMLDialogElement>(),
     reveal = $state(false);
-  const links = [
+  const links = $derived([
     { name: 'Home', href: '/', icon: House },
-    { name: 'Bibliothek', href: '/library', icon: Library },
-    { name: 'Performer', href: '/performers', icon: Users },
+    { name: tr('Bibliothek'), href: '/library', icon: Library },
+    { name: tr('Performer'), href: '/performers', icon: Users },
     { name: 'Studios', href: '/studios', icon: Clapperboard },
-    { name: 'Foto-Sets', href: '/photos', icon: Images },
-    { name: 'Favoriten', href: '/library?favorite=1', icon: Heart },
-    { name: 'Profil', href: '/profile', icon: Shield },
+    { name: tr('Foto-Sets'), href: '/photos', icon: Images },
+    { name: tr('Favoriten'), href: '/library?favorite=1', icon: Heart },
+    { name: tr('Profil'), href: '/profile', icon: Shield },
     { name: 'Admin', href: '/admin', icon: Settings },
-  ];
+  ]);
   let visible = $derived(
     links.filter((l) => l.href != '/admin' || user?.role === 'admin'),
   );
@@ -73,15 +74,17 @@
       code = '';
       reveal = false;
       busy = false;
+      initLanguage(user?.language);
       starting = false;
     }
   }
   onMount(() => {
+    initLanguage();
     slim = localStorage.getItem('compact') === '1';
     void session('me');
     const expired = () => {
       user = null;
-      message = 'Deine Sitzung ist abgelaufen.';
+      message = tr('Deine Sitzung ist abgelaufen.');
     };
     window.addEventListener('sessionexpired', expired);
     return () => window.removeEventListener('sessionexpired', expired);
@@ -90,7 +93,7 @@
 
 <svelte:head>
   <title
-    >{links.find((l) => l.href === active)?.name ?? 'Szene'} · Nocturne</title
+    >{links.find((l) => l.href === active)?.name ?? tr('Szene')} · Nocturne</title
   >
 </svelte:head>
 {#snippet brand()}
@@ -112,11 +115,11 @@
 {#snippet logout()}
   <button
     class="signout"
-    title="Abmelden"
-    aria-label="Abmelden"
+    title={tr('Abmelden')}
+    aria-label={tr('Abmelden')}
     onclick={() => session('logout')}
   >
-    <LogOut size={18} /><span>Abmelden</span>
+    <LogOut size={18} /><span>{tr('Abmelden')}</span>
   </button>
 {/snippet}
 {#if starting}
@@ -131,17 +134,17 @@
       }}
     >
       {@render brand()}
-      <h1>Willkommen zurück</h1>
-      <p class="muted mb-7">Melde dich bei deiner Mediathek an.</p>
+      <h1>{tr('Willkommen zurück')}</h1>
+      <p class="muted mb-7">{tr('Melde dich bei deiner Mediathek an.')}</p>
       <label>
-        Benutzername<input
+        {tr('Benutzername')}<input
           autocomplete="username"
           required
           bind:value={username}
         />
       </label>
       <label>
-        Passwort<input
+        {tr('Passwort')}<input
           type={reveal ? 'text' : 'password'}
           autocomplete="current-password"
           required
@@ -151,22 +154,23 @@
       <button
         type="button"
         class="eye"
-        aria-label="Passwort anzeigen"
+        aria-label={tr('Passwort anzeigen')}
         aria-pressed={reveal}
         onclick={() => (reveal = !reveal)}
       >
         {#if reveal}<EyeOff />{:else}<Eye />{/if}
       </button>
       <label>
-        2FA- oder Wiederherstellungscode<input
-          placeholder="Falls eingerichtet"
+        {tr('2FA- oder Wiederherstellungscode')}<input
+          placeholder={tr('Falls eingerichtet')}
           autocomplete="one-time-code"
           bind:value={code}
         />
       </label>
       {#if message}<p role="alert">{message}</p>{/if}
       <Button type="submit" class="primary w-full mt-2" disabled={busy}>
-        Anmelden <ArrowRight size={18} />
+        {tr('Anmelden')}
+        <ArrowRight size={18} />
       </Button>
     </form>
   </main>
@@ -186,7 +190,7 @@
     <header class="top">
       <button
         class="icon collapse-btn"
-        aria-label="Seitenleiste umschalten"
+        aria-label={tr('Seitenleiste umschalten')}
         onclick={() => {
           slim = !slim;
           localStorage.setItem('compact', slim ? '1' : '0');
@@ -201,7 +205,7 @@
       <button
         class="avatar"
         title={user.username}
-        aria-label="Kontomenü"
+        aria-label={tr('Kontomenü')}
         onclick={() => menu?.showModal()}
       >
         {user.username[0].toUpperCase()}
@@ -210,7 +214,7 @@
     <main class="content">
       {#if message}<p role="alert">{message}</p>{/if}
       {#if page.url.pathname === '/admin' && user.role !== 'admin'}<p>
-          Zugriff verweigert.
+          {tr('Zugriff verweigert.')}
         </p>
       {:else}{@render children()}{/if}
     </main>
@@ -218,13 +222,15 @@
       {#each [links[0], links[1], links[4], links[5]] as item}{@render link(
           item,
         )}{/each}
-      <button onclick={() => menu?.showModal()}><Menu size={20} />Mehr</button>
+      <button onclick={() => menu?.showModal()}>
+        <Menu size={20} />{tr('Mehr')}
+      </button>
     </nav>
     <dialog class="drawer" bind:this={menu}>
       <div class="row">
         <strong class="truncate">{user.username}</strong><button
           class="icon"
-          aria-label="Schließen"
+          aria-label={tr('Schließen')}
           onclick={() => menu?.close()}
         >
           <X />

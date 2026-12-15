@@ -53,6 +53,8 @@ func TestWhisparr(t *testing.T) {
 			fmt.Fprint(w, "["+m+",{\"id\":66,\"hasFile\":false}]")
 		case "/api/v3/movie/42":
 			fmt.Fprint(w, m)
+		case "/api/v3/movie/77":
+			fmt.Fprint(w, `{"id":77,"hasFile":true,"movieFile":{"path":"/data/unknown.mkv"}}`)
 		case "/api/v3/tag":
 			fmt.Fprint(w, `[{"id":3,"label":"System"}]`)
 		case "/api/v3/performer":
@@ -84,6 +86,7 @@ func TestWhisparr(t *testing.T) {
 		go func() { defer close(done); s.index.Run(ctx) }()
 		defer func() { cancel(); <-done }()
 	}
+	s.adminRoutes(router)
 	s.importRoutes(router, worker)
 	s.photoRoutes(router, worker)
 	var token string
@@ -145,6 +148,24 @@ func TestWhisparr(t *testing.T) {
 	if worker.Status().Processed != 1 {
 		t.Fatal(worker.Status())
 	}
+	extra := root + "/unknown.mkv"
+	if err := os.WriteFile(extra, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", hook, "{}", 400)
+	if !strings.Contains(call("GET", "/api/admin/issues", "", 200), "payload") {
+		t.Fatal("missing webhook issue")
+	}
+	for _, movie := range []int{77, 78} {
+		call("POST", hook, fmt.Sprintf(`{"eventType":"Rename","movie":{"id":%d}}`, movie), 202)
+	}
+	for deadline := time.Now().Add(10 * time.Second); worker.Status().Running && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	failures := call("GET", "/api/admin/issues", "", 200)
+	if !strings.Contains(failures, "ffprobe") || !strings.Contains(failures, "http_404") || !strings.Contains(failures, "Rename") {
+		t.Fatal(failures)
+	}
 	// A missing instance must not prevent the remaining library from importing.
 	if !worker.Scan([]int64{-1, id}) {
 		t.Fatal("scan not accepted")
@@ -157,8 +178,18 @@ func TestWhisparr(t *testing.T) {
 	if json.Unmarshal([]byte(call("GET", base+"/status", "", 200)), &partial) != nil || partial.Scan.Running || partial.Scan.Completed != 2 || partial.Scan.Processed != 1 || partial.Scan.Failed != 1 || partial.Scan.Error == "" {
 		t.Fatal(partial)
 	}
+	issues := call("GET", "/api/admin/issues", "", 200)
+	if !strings.Contains(issues, "upstream") || !strings.Contains(issues, "unknown.mkv") {
+		t.Fatal(issues)
+	}
+	if err := os.Remove(extra); err != nil {
+		t.Fatal(err)
+	}
 	call("POST", base+"/scan", "{}", 202)
 	wait()
+	if strings.Contains(call("GET", "/api/admin/issues", "", 200), "unassigned") {
+		t.Fatal("stale inventory")
+	}
 	last := worker.Status().Scan
 	if last.Finished == nil || last.Started == nil || last.Running || last.Completed != 1 || last.Processed != 1 || last.Failed != 0 {
 		t.Fatal(last)
@@ -249,6 +280,19 @@ func TestWhisparr(t *testing.T) {
 		}
 	}
 	ranged(direct.URL)
+	limit := func(n int) {
+		if _, err := pool.Exec("UPDATE users SET max_mbps=$1,max_transcodes=$1 WHERE id=(SELECT user_id FROM sessions WHERE digest=$2)", n, digest(session)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	limit(1)
+	defer limit(0)
+	call("GET", direct.URL, "", 403)
+	if json.Unmarshal([]byte(call("GET", scene+"/playback", "", 200)), &hls) != nil || hls.Mode != "transcode" {
+		t.Fatal(hls)
+	}
+	call("GET", scene+"/playback?client=other", "", 429)
+	limit(0)
 	call("GET", direct.URL+"bad", "", 403)
 	call("GET", scene+"/playback?quality=480&offset_seconds=NaN", "", 400)
 	if json.Unmarshal([]byte(call("GET", scene+"/playback?quality=480&offset_seconds=0.25", "", 200)), &hls) != nil || hls.Mode != "transcode" || hls.Offset != 0.25 {
@@ -285,7 +329,6 @@ func TestWhisparr(t *testing.T) {
 	call("GET", pic.Thumbnail, "", 200)
 	if os.Getenv("TEST_LIVE_PLAYER") == "1" {
 		router.Get("/api/auth/me", s.me)
-		s.adminRoutes(router)
 		router.Get("/api/health", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, obj{"postgres": true}) })
 		live := httptest.NewServer(router)
 		defer live.Close()

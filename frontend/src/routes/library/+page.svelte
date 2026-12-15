@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '$lib/i18n.svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
@@ -15,14 +16,14 @@
   import type { Results } from '$lib/catalog';
   const groups = [
     { field: 'tags', key: 'tag', title: 'Tags' },
-    { field: 'performers', key: 'performer', title: 'Performer' },
+    { field: 'performers', key: 'performer', title: tr('Performer') },
     { field: 'studios', key: 'studio', title: 'Studios' },
-    { field: 'resolutions', key: 'height', title: 'Auflösung' },
+    { field: 'resolutions', key: 'height', title: tr('Auflösung') },
   ] as const;
   const quick = [
-    { key: 'pictures', name: 'Nur mit Foto-Set', icon: Camera },
-    { key: 'unseen', name: 'Ungesehen', icon: EyeOff },
-    { key: 'favorite', name: 'Favoriten', icon: Heart },
+    { key: 'pictures', name: tr('Nur mit Foto-Set'), icon: Camera },
+    { key: 'unseen', name: tr('Ungesehen'), icon: EyeOff },
+    { key: 'favorite', name: tr('Favoriten'), icon: Heart },
   ];
   let drawer: HTMLDialogElement;
   let params = $derived(page.url.searchParams);
@@ -70,11 +71,11 @@
 
 {#snippet filters()}
   <div class="row">
-    <strong>Filter {active || ''}</strong><button
+    <strong>{tr('Filter')} {active || ''}</strong><button
       class="accent text-sm"
       onclick={reset}
     >
-      Zurücksetzen
+      {tr('Zurücksetzen')}
     </button>
   </div>
   {#each groups as group}
@@ -86,7 +87,7 @@
           <div
             class="segmented"
             role="group"
-            aria-label={group.title + ' verknüpfen'}
+            aria-label={group.title + ' ' + tr('verknüpfen')}
           >
             {#each ['AND', 'OR'] as value}<button
                 aria-pressed={(params.get(mode) ?? 'AND') === value}
@@ -98,7 +99,7 @@
         {/if}
       </div>
       {#if group.key === 'tag'}<p class="muted text-xs my-2">
-          + Einschließen · − Ausschließen · Neutral
+          {tr('+ Einschließen · − Ausschließen · Neutral')}
         </p>{/if}
       <div class="options">
         {#each result.data?.facets[group.field] ?? [] as option}
@@ -131,9 +132,12 @@
   {/each}
 {/snippet}
 <div class="row mb-5">
-  <h1 class="!mb-0">{params.has('favorite') ? 'Favoriten' : 'Bibliothek'}</h1>
+  <h1 class="!mb-0">
+    {params.has('favorite') ? tr('Favoriten') : tr('Bibliothek')}
+  </h1>
   <button class="soft filter-launch" onclick={() => drawer.showModal()}>
-    <SlidersHorizontal size={17} />Filter {active || ''}
+    <SlidersHorizontal size={17} />{tr('Filter')}
+    {active || ''}
   </button>
 </div>
 <div class="flex flex-wrap gap-2 mb-6">
@@ -153,27 +157,27 @@
   <div class="min-w-0" aria-busy={result.loading}>
     {#if result.data}
       <p class="muted mb-4" aria-live="polite">
-        {result.data.total} Treffer {params.get('q')
-          ? 'für „' + params.get('q') + '“'
-          : ''}
+        {result.data.total}
+        {tr('Treffer')}
+        {params.get('q') ? tr('für „') + params.get('q') + '“' : ''}
       </p>
       <div class="cards" class:opacity-60={result.loading}>
         {#each result.data.scenes as item}<Card {item} />{/each}
       </div>
       {#if !result.data.scenes.length}<div class="empty">
-          Keine passenden Szenen<button class="soft" onclick={reset}>
-            Filter löschen
+          {tr('Keine passenden Szenen')}<button class="soft" onclick={reset}>
+            {tr('Filter löschen')}
           </button>
         </div>{/if}
       <div class="flex justify-center gap-3 mt-6">
         {#if number > 1}<button class="soft" onclick={() => jump(number - 1)}>
-            Zurück
+            {tr('Zurück')}
           </button>{/if}
         {#if number * 36 < result.data.total}<button
             class="soft"
             onclick={() => jump(number + 1)}
           >
-            Weiter
+            {tr('Weiter')}
           </button>{/if}
       </div>
     {:else}<Status source={result} />{/if}
@@ -181,12 +185,17 @@
 </div>
 <dialog class="drawer" bind:this={drawer}>
   <div class="flex justify-end">
-    <button class="icon" aria-label="Schließen" onclick={() => drawer.close()}>
+    <button
+      class="icon"
+      aria-label={tr('Schließen')}
+      onclick={() => drawer.close()}
+    >
       <X />
     </button>
   </div>
   {@render filters()}
   <button class="primary sticky bottom-0 w-full" onclick={() => drawer.close()}>
-    {result.data?.total ?? 0} Treffer anzeigen
+    {result.data?.total ?? 0}
+    {tr('Treffer anzeigen')}
   </button>
 </dialog>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '$lib/i18n.svelte';
   import Rail from '$lib/Rail.svelte';
   import Status from '$lib/Status.svelte';
   import type { Home } from '$lib/catalog';
@@ -9,11 +10,15 @@
 <h1>Home</h1>
 <Status source={home} />
 {#if home.data}
-  <Rail title="Weiterschauen" items={home.data.resume} resume />
-  <Rail title="Zuletzt hinzugefügt" items={home.data.recent} href="/library" />
-  <Rail title="Neue Foto-Sets" items={home.data.sets} href="/photos" />
+  <Rail title={tr('Weiterschauen')} items={home.data.resume} resume />
   <Rail
-    title="Favoriten"
+    title={tr('Zuletzt hinzugefügt')}
+    items={home.data.recent}
+    href="/library"
+  />
+  <Rail title={tr('Neue Foto-Sets')} items={home.data.sets} href="/photos" />
+  <Rail
+    title={tr('Favoriten')}
     items={home.data.favorites}
     href="/library?favorite=1"
   />

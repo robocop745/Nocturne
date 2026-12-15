@@ -3,11 +3,11 @@
 @layer base {
   :root {
     color-scheme: dark;
-    --bg: #0d0e14;
-    --panel: #171821;
+    --bg: #0b0c12;
+    --panel: #14151e;
     --line: #ffffff13;
-    --muted: #a3a4b7;
-    --violet: #c3afff;
+    --muted: #9c9eb2;
+    --violet: #bca3ff;
     --wash: #b8a0ff20;
     font-family: Inter, ui-sans-serif, system-ui, sans-serif;
     background: var(--bg);
@@ -55,16 +55,16 @@
   h3,
   .brand {
     letter-spacing: -0.035em;
-    font-weight: 650;
+    font-weight: 700;
     line-height: 1.24;
   }
   h1 {
-    font-size: clamp(1.7rem, 3vw, 2.25rem);
+    font-size: clamp(1.95rem, 3.6vw, 2.85rem);
     margin-bottom: 26px;
     overflow-wrap: anywhere;
   }
   h2 {
-    font-size: clamp(1.17rem, 2vw, 1.42rem);
+    font-size: clamp(1.28rem, 2vw, 1.62rem);
   }
   h3 {
     font-size: 1.03rem;
@@ -358,7 +358,7 @@ aside .signout {
   backdrop-filter: blur(3px);
 }
 .rail-section {
-  margin-bottom: 36px;
+  margin-bottom: clamp(36px, 4vw, 62px);
 }
 .rail {
   display: grid;
@@ -375,7 +375,7 @@ aside .signout {
 .profiles {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 255px), 1fr));
-  gap: 26px 18px;
+  gap: 36px 22px;
 }
 .card {
   min-width: 0;
@@ -427,7 +427,7 @@ aside .signout {
   border-radius: 6px;
   padding: 3px 6px;
   font-size: 11px;
-  font-weight: 650;
+  font-weight: 700;
   gap: 4px;
   line-height: 1.4;
 }
@@ -437,12 +437,18 @@ aside .signout {
 }
 .play {
   opacity: 0;
-  transition: opacity 0.2s;
-  background: #0008;
+  transition:
+    opacity 0.2s,
+    transform 0.24s;
+  transform: scale(0.84);
+  background: var(--violet);
+  color: #181128;
+  box-shadow: 0 6px 30px #0005;
   padding: 14px;
   border-radius: 50%;
 }
-.card a:hover .play {
+.card a:is(:hover, :focus-visible) .play {
+  transform: scale(1);
   opacity: 1;
 }
 .progress {
@@ -700,4 +706,170 @@ aside .signout {
   background: var(--wash);
   color: var(--violet);
   border-color: var(--violet);
+}
+.shell {
+  background: radial-gradient(ellipse at 70% 0%, #8f62ff0f, transparent 58%)
+    no-repeat;
+  background-size: 100% 720px;
+}
+.content h1 {
+  font-weight: 780;
+  letter-spacing: -0.05em;
+  line-height: 1.13;
+}
+aside nav a[aria-current] {
+  box-shadow: inset 3px 0 var(--violet);
+}
+.rail-section:first-of-type h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.rail-section:first-of-type h2::before {
+  content: '';
+  height: 1em;
+  width: 4px;
+  background: var(--violet);
+  border-radius: 8px;
+}
+.shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(0deg, #070613a8, transparent 46%);
+  transition: background-color 0.22s;
+}
+.card a:is(:hover, :focus-visible) .shade {
+  background-color: #0b08194d;
+}
+.resume-time {
+  position: absolute;
+  bottom: 12px;
+  left: 14px;
+  font-size: 13px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.duration,
+.marks span {
+  backdrop-filter: blur(8px);
+  font-variant-numeric: tabular-nums;
+}
+.card .pills a {
+  padding: 0;
+  background: none;
+  color: var(--muted);
+}
+.card .pills a:hover {
+  color: var(--violet);
+}
+.card .pills a + a::before {
+  content: '·';
+  margin-right: 6px;
+}
+.card .pills {
+  margin-top: 4px;
+}
+.resume-strip,
+.language {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-block: 20px;
+}
+.resume-strip {
+  max-width: 560px;
+}
+progress {
+  display: block;
+  width: 100%;
+  margin-block: 12px;
+  height: 7px;
+  accent-color: var(--violet);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.technical {
+  line-height: 1.85;
+  font-variant-numeric: tabular-nums;
+}
+.tag-groups {
+  border-top: 1px solid var(--line);
+  padding-block: 26px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 16px;
+}
+.tag-groups strong,
+.limits legend {
+  font-size: 0.77rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--violet);
+}
+.manage .language {
+  grid-template-columns: auto minmax(0, 280px);
+  justify-content: space-between;
+}
+.limits {
+  border-block: 1px solid var(--line);
+  padding-block: 20px;
+  min-width: 0;
+  margin-block: 10px;
+}
+.manage .panel {
+  padding: clamp(18px, 2.4vw, 32px);
+  border-color: transparent;
+  margin-block: 24px;
+  gap: 18px;
+}
+.manage .pair {
+  gap: 20px;
+}
+.manage .pair > .panel {
+  margin: 0;
+  align-content: space-between;
+}
+.manage .badge {
+  display: inline-flex;
+  font-size: 0.81rem;
+  font-weight: 600;
+  background: #ffffff0b;
+  padding: 5px 12px;
+  border-radius: 20px;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.badge::before {
+  content: '';
+  background: currentColor;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.manage .good {
+  color: #77e4b7;
+  background: #60d7a511;
+}
+.manage .bad {
+  color: #ffa3b6;
+  background: #ffa3b611;
+}
+@media (max-width: 540px) {
+  .manage .actions {
+    gap: 6px;
+  }
+  .manage .actions button {
+    padding-inline: 10px;
+  }
+  .manage .panel button {
+    white-space: normal;
+    max-width: 100%;
+  }
+  .manage .language {
+    grid-template-columns: 1fr;
+  }
+  .tag-groups {
+    gap: 6px;
+  }
 }

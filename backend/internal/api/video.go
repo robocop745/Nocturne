@@ -33,10 +33,17 @@ func (s *server) source(w http.ResponseWriter, r *http.Request, k signingKey, si
 		return src, false
 	}
 	id, e := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	if e != nil || s.db.QueryRowContext(r.Context(), `SELECT id,path,coalesce(video_codec,''),coalesce(audio_codec,''),coalesce(duration_seconds,0)
- FROM scenes WHERE id=$1 AND visible_scene($2,id)`, id, u.ID).Scan(&src.ID, &src.Path, &src.Video, &src.Audio, &src.Duration) != nil {
+	if e != nil || s.db.QueryRowContext(r.Context(), `SELECT s.id,path,coalesce(video_codec,''),coalesce(audio_codec,''),coalesce(duration_seconds,0),
+ coalesce(height,0),u.id,max_height,max_mbps,mobile_mbps,max_transcodes,output_codec
+ FROM scenes s JOIN users u ON u.id=$2 WHERE s.id=$1 AND visible_scene($2,s.id)`, id, u.ID).Scan(&src.ID, &src.Path, &src.Video, &src.Audio, &src.Duration, &src.Height, &src.Owner, &src.MaxHeight, &src.Mbps, &src.MobileMbps, &src.MaxTranscodes, &src.Codec) != nil {
 		w.WriteHeader(404)
 		return src, false
+	}
+	if r.URL.Query().Get("hevc") != "1" {
+		src.Codec = "h264"
+	}
+	if src.MobileMbps > 0 && (src.Mbps == 0 || src.MobileMbps < src.Mbps) && (r.URL.Query().Get("mobile") == "1" || strings.Contains(r.UserAgent(), "Mobile")) {
+		src.Mbps = src.MobileMbps
 	}
 	return src, true
 }
@@ -64,6 +71,22 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 		s.previews.Queue(id, true)
 		w.WriteHeader(202)
 	})
+	router.Post("/api/scenes/{id}/stop", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := s.current(r); err != nil {
+			w.WriteHeader(401)
+			return
+		}
+		var input struct{ Client string }
+		if !decode(w, r, &input) {
+			return
+		}
+		if !clientID.MatchString(input.Client) {
+			w.WriteHeader(400)
+			return
+		}
+		s.streams.Stop(clientKey(r, input.Client))
+		w.WriteHeader(204)
+	})
 	router.Get("/api/scenes/{id}/playback", func(w http.ResponseWriter, r *http.Request) {
 		src, ok := s.source(w, r, k, false)
 		if !ok {
@@ -89,6 +112,7 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 		}
 		client := clientKey(r, tab)
 		s.streams.Stop(client)
+		quality = src.Limit(quality)
 		mode := src.Mode(quality)
 		if mode == "direct" {
 			offset = 0
@@ -102,6 +126,10 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 			return
 		}
 		id, e := s.streams.Start(client, src, quality, offset)
+		if e == streaming.ErrLimit {
+			w.WriteHeader(429)
+			return
+		}
 		if e != nil {
 			w.WriteHeader(503)
 			return
@@ -121,6 +149,8 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 				return
 			}
 			result["encoder"] = encoder
+			result["codec"] = s.streams.Codec(r.Context(), client, id, src.ID)
+			result["quality"] = quality
 		}
 		respond(w, 200, result)
 	})
@@ -133,6 +163,10 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 		base := fmt.Sprintf("/api/media/video/%d/", src.ID)
 		switch name {
 		case "source.mp4":
+			if src.Mode("original") != "direct" {
+				w.WriteHeader(403)
+				return
+			}
 			f, e := streaming.Open(root, src.Path)
 			if e != nil {
 				w.WriteHeader(404)
@@ -182,7 +216,12 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 			return
 		}
 		http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Minute))
-		f, e := s.streams.Asset(r.Context(), clientKey(r, tab), job, src.ID, name)
+		client := clientKey(r, tab)
+		if !s.streams.Allowed(client, job, src) {
+			w.WriteHeader(410)
+			return
+		}
+		f, e := s.streams.Asset(r.Context(), client, job, src.ID, name)
 		if e != nil {
 			if os.IsNotExist(e) {
 				w.WriteHeader(410)

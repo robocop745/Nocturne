@@ -15,7 +15,7 @@ Unraid kann jedes Image einzeln im selben benutzerdefinierten Netzwerk starten. 
 
 ## 2. Relationales Modell
 
-Die ausführbare Definition liegt in backend/migrations/001_init.up.sql, backend/migrations/002_whisparr.up.sql, backend/migrations/003_search.up.sql und backend/migrations/004_security.up.sql. Lokale IDs sind bigint, Zeiten timestamptz, Laufzeiten Sekunden. Externe IDs ersetzen keine lokalen Schlüssel.
+Die ausführbare Definition liegt in backend/migrations/001_init.up.sql, backend/migrations/002_whisparr.up.sql, backend/migrations/003_search.up.sql, backend/migrations/004_security.up.sql und backend/migrations/005_media.up.sql. Lokale IDs sind bigint, Zeiten timestamptz, Laufzeiten Sekunden. Externe IDs ersetzen keine lokalen Schlüssel.
 
 - users enthält eindeutige Namen ohne Beachtung der Großschreibung, Argon2id-PHC-Hash, Rolle admin oder user und optional verschlüsseltes TOTP-Secret. sessions speichert SHA-256-Digests zufälliger Sitzungstoken und absolutes Ablaufdatum. Löschen eines Kontos entfernt Sitzungen und persönliche Daten.
 - whisparr_instances trennt Basis-URL und API-Schlüssel. Für Schlüssel und TOTP je einen AES-256-GCM-Umschlag aus Version, frischem 96-Bit-Nonce, Chiffrat und Authentifizierungstag speichern. Tabellenname und Datensatz-ID als AAD binden. Hauptschlüssel außerhalb der DB verwalten und bei Rotation neu verschlüsseln.
@@ -37,7 +37,7 @@ PostgreSQL bleibt maßgeblich. Der Go-Prozess initialisiert scenes und performer
 
 ## 4. Wiedergabe
 
-Der Player fordert pro Tab eine Variante an. Die beim Import ermittelten Streamdaten bestimmen den Modus.
+Der Player fordert pro Tab eine Variante an. Die folgende Auswahl gilt ohne zusätzliche Kontolimits. Die beim Import ermittelten Streamdaten bestimmen den Modus.
 
 | Anfrage | Ausgabe |
 | --- | --- |
@@ -47,7 +47,18 @@ Der Player fordert pro Tab eine Variante an. Die beim Import ermittelten Streamd
 
 Standard in Go, Compose und Unraid ist `TRANSCODER_HWACCEL=cpu` mit libx264. Die CPU-Konfiguration benötigt weder eine GPU noch eine NVIDIA-Runtime. Das optionale Compose-Overlay docker-compose.nvidia.yml setzt eine installierte NVIDIA-Runtime und NVIDIA_VISIBLE_DEVICES mit Geräte-UUID voraus. Bei `TRANSCODER_HWACCEL=auto` oder `nvenc` prüft ein echter Encode beim Start den Treiberzugriff. FFmpeg versucht CUDA-Decoding mit scale_cuda und h264_nvenc, danach Software-Decoding mit NVENC und schließlich libx264 mit veryfast. Bei `cpu` entfällt der GPU-Test. Ein Wechsel ist nur vor Veröffentlichung der ersten Playlist möglich, damit Initialisierung und Fragmente dieselbe Spur beschreiben. Safari nutzt natives HLS, andere MSE-Clients hls.js.
 
-HEVC/H.265 Main und Main 10 werden auch bei Originalqualität als H.264/HLS ausgeliefert. Eine HEVC-Zieloption wäre ohne verlässliche Client-Aushandlung nicht durchgängig abspielbar. ffprobe prüft die Transferfunktion der Videospur. Bei SDR bleibt 10 Bit eine reine Frage der Quantisierung. Bei PQ oder HLG nimmt die Pipeline BT.2020 an und rechnet mit zscale und tonemap in linearer Gleitkommadarstellung nach BT.709 SDR um. Das Ergebnis ist 8-Bit-YUV 4:2:0 mit begrenztem Wertebereich. Für HDR übernimmt die CPU Decodierung und Filter, optional übernimmt NVENC die Kodierung. Fehlen die HDR-Filter, bleibt die normale CPU-Konvertierung verfügbar. Ohne korrekte HDR-Kennzeichnung oder Tone-Mapping kann die Farbdarstellung abweichen.
+HEVC/H.265 Main und Main 10 werden standardmäßig auch bei Originalqualität als H.264/HLS ausgeliefert. Für Transcodes mit `users.output_codec=hevc` und Playback-Parameter `hevc=1` versucht FFmpeg zuerst HEVC mit hvc1-Kennung über hevc_nvenc oder libx265. Vor Veröffentlichung bleibt H.264 als Rückfall verfügbar. Der Player signalisiert HEVC nur bei Unterstützung von nativem HLS und hvc1 und fordert bei einem Medienfehler einmal H.264 ab der aktuellen Position an. Die Transcode-Antwort enthält codec, quality und encoder der veröffentlichten Variante. ffprobe prüft die Transferfunktion der Videospur. Bei SDR bleibt 10 Bit eine reine Frage der Quantisierung. Bei PQ oder HLG nimmt die Pipeline BT.2020 an und rechnet mit zscale und tonemap in linearer Gleitkommadarstellung nach BT.709 SDR um. Das Ergebnis ist 8-Bit-YUV 4:2:0 mit begrenztem Wertebereich. Für HDR übernimmt die CPU Decodierung und Filter, optional übernimmt NVENC die Kodierung. Fehlen die HDR-Filter, bleibt die normale CPU-Konvertierung verfügbar. Ohne korrekte HDR-Kennzeichnung oder Tone-Mapping kann die Farbdarstellung abweichen.
+
+Migration 005 ergänzt die optionalen Felder für GET und POST admin/users. Unveränderte Clients können sie beim Speichern weglassen. Alle numerischen Limits sind standardmäßig 0 und damit auf Kontoebene deaktiviert.
+
+| Feld | Bedeutung |
+| --- | --- |
+| max_mbps, mobile_mbps | 0–100 Mbit/s. Mobil gilt der kleinere positive Wert. Der Browser signalisiert grobe Zeigereingabe über mobile=1, zusätzlich erkennt der Server Mobile im User-Agent. Nur das allgemeine Limit ist geräteunabhängig erzwingbar. Jede wirksame Bitratengrenze erzwingt Transcoding mit VBV, 220 kbit/s Reserve für AAC und Container sowie zwei Sekunden Puffer. |
+| max_height | 0, 480, 720, 1080 oder 2160. Größere Profile und Originale mit unbekannter oder zu großer Höhe werden auf das Limit gesetzt. |
+| max_transcodes | 0–8. Aktive Transcode-Sitzungen aller Tabs und Logins eines Kontos zählen gemeinsam, Remux und Direct Play zählen nicht mit. HTTP 429 bei Überschreitung. |
+| output_codec | h264 als Standard oder hevc als Präferenz für geeignete Clients |
+
+Änderungen an den Wiedergabeoptionen beenden die HLS-Sitzungen des Kontos. Neue Medienabrufe prüfen die Grenzen erneut, einschließlich signierter URLs. Laufende HTTP-Antworten werden nicht nachträglich gedrosselt. POST scenes/{id}/stop mit client beendet beim Verlassen des Players den zugehörigen Auftrag der aktuellen Sitzung. Bei Verbindungsabbruch greift die Inaktivitätsfrist.
 
 Unter `/api/media/video/{id}/{client}/{job}/` liefert der Server eine wachsende EVENT-Playlist `index.m3u8`, `init.mp4` und `segN.m4s`. Die Zielsegmentdauer beträgt vier Sekunden, beim Remux bestimmen vorhandene Keyframes die Grenzen. Der Manager hält maximal acht HLS-Sitzungen. Ein neuer Abruf derselben Kombination aus Sitzung und Tab beendet den bisherigen Prozess. Nach drei Minuten ohne Asset-Abruf räumt der Server die Sitzung auf. Unter `/appdata/cache/transcode` löscht er Sitzungsordner erst nach Prozessende und verwaiste Ordner beim Neustart. Das Volume muss Platz für die restliche Laufzeit aktiver Streams bieten.
 
@@ -84,6 +95,8 @@ Der geprüfte Go-Stand bietet GET /api/health, POST /api/auth/login, POST /api/a
 - Die Web-App nutzt Same-Origin-Anfragen. Der SvelteKit-Proxy erlaubt nur definierte Pfade und Methoden. Er erhält Querystring, Cookie, Origin und Range-Header und reicht gestreamte Antworten mit Status 206 und Content-Range durch. Kein Browserzugriff auf Meilisearch oder Dateisystempfade.
 
 ### Erwartete API
+
+Das Frontend verwendet den typisierten UI-Wortschatz in frontend/src/lib/i18n.svelte.ts. Deutsch ist die Rückfallsprache, Englisch wird bei englischer Browsersprache oder expliziter Profilwahl aktiviert. Die Sprachwahl folgt dem Konto über Geräte hinweg. Vor der Anmeldung und auf der Offline-Seite gilt die Browsersprache. Medienfelder bleiben unverändert. Szenen-Karten unterstützen Maus und Tastatur, die Detailansicht bietet bei offenem Fortschritt einen direkten Wiedereinstieg.
 
 Alle Pfade relativ zu /api. Die TypeScript-Typen in frontend/src/lib/catalog.ts definieren Feldnamen und optionale Werte. IDs sind positive, als JS-Zahl verlustfrei darstellbare Ganzzahlen. Listen ohne Treffer liefern leere Arrays. Für verweigerte Zugriffe 401 oder 403, für unbekannte Objekte 404 senden.
 
@@ -155,6 +168,12 @@ Der längste passende Verzeichnisprefix gewinnt. Ohne Mapping müssen die gelief
 
 Administration → System bietet den Bibliotheks-Scan und den Reindex getrennt an. Im sichtbaren Tab werden beide Statuswerte alle drei Sekunden abgefragt. Der einzelne Full-Sync unter Whisparr und der Bibliotheks-Scan verwenden dieselbe Importpipeline einschließlich ffprobe und Fotoordnern. scan enthält running, instances, completed, processed, failed, optional started_at, finished_at und error. completed zählt geprüfte Instanzen, processed erfolgreich importierte Szenen und failed fehlgeschlagene Szenen oder Instanzabrufe. Die Prüfung weiterer Instanzen läuft nach einem Fehler weiter. Nachfolgende Webhooks überschreiben scan nicht. Beide manuellen Statuswerte liegen im Arbeitsspeicher und gehen beim Backend-Neustart verloren.
 
+### Medienmeldungen
+
+GET /api/admin/issues liefert nur für Admins die 500 neuesten offenen Einträge in issues aus PostgreSQL. `media_issues` speichert seen_at, instance_id, movie_id, event, path und reason. Wiederholungen derselben Kombination aus Instanz, Film, Ereignis und Pfad aktualisieren die Meldung. Gründe sind kontrollierte Codes für Mapping-, Datei-, FFprobe-, Thumbnail-, Datenbank-, Whisparr- und Webhook-Fehler. HTTP-Fehler enthalten den Statuscode. Tokens, Antworttexte und rohe Fehlerobjekte werden nicht übernommen.
+
+Nach dem letzten Instanzabruf eines manuellen Laufs vergleicht der Worker reguläre Videos und Bilder in den unterstützten Fotoordnern mit scenes und pictures. Er folgt beim Durchlaufen des Medienbaums keinen Symlinks. Der Abgleich ersetzt die Inventarmeldungen (Instanz 0) in einer Transaktion. Erfolgreicher Import oder Lösch-Webhook entfernt objektbezogene Fehler. Administration → Meldungen aktualisiert sich alle fünf Sekunden und bietet einen erneuten vollständigen Scan. Dieser liest den aktuellen Zustand bei Whisparr und spielt keine Löschereignisse nach.
+
 ### Verarbeitung und Konsistenz
 
 - ENCRYPTION_KEY besteht aus 32 zufälligen Bytes als 64 Hexzeichen. Der versionierte AES-256-GCM-Umschlag bindet den Schlüssel über AAD an die Instanz-ID. Ohne Schlüssel ist die Integration deaktiviert (503). Ein ungültiges Format verhindert den Start. Für Webhooks wird nur der Token-Digest gespeichert.
@@ -185,6 +204,7 @@ Beide Richtlinien sind standardmäßig aus. REQUIRE_2FA_ALL gilt für jedes Kont
 | POST auth/login, GET auth/me | Login mit username, password und ggf. code. 200 mit id, username, role, mfa und enroll. 401 bei ungültigen Anmeldedaten, 429 beim Limit |
 | POST auth/setup | Aktuelles password erneut bestätigen. 200 mit secret und lokal erzeugter PNG-Data-URL qr |
 | POST auth/activate | code verifizieren, andere Sitzungen löschen und codes einmalig zurückgeben |
+| POST auth/language | Sprache des eigenen Kontos als language mit de, en oder leerer Zeichenkette für Browserautomatik. 204 bei Erfolg, 400 bei ungültiger Wahl. Login und auth/me liefern language. |
 | GET auth/sessions | Eigene gültige Sitzungen mit id, agent, last_seen und current. Aktivität wird höchstens alle 30 Sekunden geschrieben |
 | POST auth/revoke | id oder others=true. 204 nach Widerruf, keine fremden Sitzungen zugänglich |
 | GET admin/users | users und StashDB-Inhaltstags für die Regelverwaltung. Keine privaten Labels, Secrets oder Passwort-Hashes |

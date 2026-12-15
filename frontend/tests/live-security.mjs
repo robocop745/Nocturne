@@ -24,7 +24,10 @@ function totp(secret) {
   ).padStart(6, '0');
 }
 try {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const page = await browser.newPage({
+    locale: 'de-DE',
+    viewport: { width: 390, height: 844 },
+  });
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -54,15 +57,33 @@ try {
     .getByLabel('Passwort', { exact: true })
     .fill(process.env.TEST_PASS);
   await page.getByLabel('Whitelist erzwingen').check();
+  await page.getByLabel('Maximale Bitrate').fill('6');
+  await page.getByLabel('Mobiles Limit').fill('2');
+  await page.getByLabel('Parallele Transcodes').fill('1');
+  await page.getByLabel('Maximale Auflösung').selectOption({ label: '720p' });
+  await page.getByLabel('Ausgabecodec').selectOption('hevc');
   await page.getByText('Konto speichern').click();
   await page.getByText('Konto gespeichert.').waitFor();
   await page.getByText(process.env.TEST_USER, { exact: true }).click();
+  assert.equal(await page.getByLabel('Maximale Bitrate').inputValue(), '6');
+  assert.equal(await page.getByLabel('Mobiles Limit').inputValue(), '2');
+  assert.equal(await page.getByLabel('Parallele Transcodes').inputValue(), '1');
+  assert.equal(
+    await page
+      .getByLabel('Maximale Auflösung')
+      .locator('option:checked')
+      .innerText(),
+    '720p',
+  );
+  assert.equal(await page.getByLabel('Ausgabecodec').inputValue(), 'hevc');
   assert.equal(await page.getByLabel('Whitelist erzwingen').isChecked(), true);
   await page.getByRole('button', { name: 'Whisparr', exact: true }).click();
   await page.getByText('Instanz anlegen').click();
   assert.equal(await page.getByLabel('Nocturne-Pfad').inputValue(), '/media');
   await page.goto(origin + '/profile');
   await page.getByText(/Dieses Gerät/).waitFor();
+  await page.getByLabel('Sprache').selectOption('en');
+  await page.getByText('Profile & security').waitFor();
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '$lib/i18n.svelte';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import Card from './Card.svelte';
@@ -35,10 +36,14 @@
         </a>{:else}{title}{/if}
     </h2>
     {#if items.length && total > width}<div class="flex">
-        <button aria-label="Zurück" class="icon" onclick={() => shift(-1)}>
+        <button
+          aria-label={tr('Zurück')}
+          class="icon"
+          onclick={() => shift(-1)}
+        >
           <ChevronLeft />
         </button><button
-          aria-label="Weiter"
+          aria-label={tr('Weiter')}
           class="icon"
           onclick={() => shift(1)}
         >
@@ -50,5 +55,5 @@
     <div class="rail" bind:this={rail} bind:clientWidth={width} use:measure>
       {#each items as item}<Card {item} {resume} />{/each}
     </div>
-  {:else}<p class="muted text-sm">Noch keine Einträge</p>{/if}
+  {:else}<p class="muted text-sm">{tr('Noch keine Einträge')}</p>{/if}
 </section>

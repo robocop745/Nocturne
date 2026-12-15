@@ -129,6 +129,11 @@ func TestSecurity(t *testing.T) {
 	login(code, 401)
 	login(output.Codes[0], 200)
 	login(output.Codes[0], 401)
+	call("auth/language", obj{"language": "xx"}, 400)
+	call("auth/language", obj{"language": "en"}, 204)
+	if !strings.Contains(call("auth/me", nil, 200), `"language":"en"`) {
+		t.Fatal("language preference")
+	}
 	var list []struct {
 		ID      int64
 		Current bool

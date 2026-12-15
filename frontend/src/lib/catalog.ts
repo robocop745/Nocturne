@@ -1,3 +1,4 @@
+import { tr } from './i18n.svelte';
 export type Entity = {
   id: number;
   name: string;
@@ -67,12 +68,15 @@ export type Suggestions = {
   tags: Entity[];
 };
 export type Stream = {
+  codec?: 'h264' | 'hevc';
+  quality?: string;
   encoder?: 'nvenc' | 'cpu';
   mode: 'direct' | 'remux' | 'transcode';
   url: string;
   offset_seconds: number;
 };
 export type User = {
+  language?: '' | 'de' | 'en';
   mfa?: boolean;
   enroll?: boolean;
   username: string;
@@ -93,15 +97,15 @@ export const resolution = (height: number) =>
 export class ApiError extends Error {
   constructor(readonly status: number) {
     const messages: Record<number, string> = {
-      400: 'Bitte prüfe die Eingaben.',
-      401: 'Name, Passwort oder Sicherheitscode falsch.',
-      409: 'Konflikt. Prüfe den aktuellen Stand und versuche es erneut.',
-      403: 'Zugriff verweigert.',
-      404: 'Diese Ressource ist nicht verfügbar.',
-      429: 'Zu viele Versuche. Bitte kurz warten.',
-      501: 'Die Medien-API ist auf diesem Server noch nicht eingerichtet.',
+      400: tr('Bitte prüfe die Eingaben.'),
+      401: tr('Name, Passwort oder Sicherheitscode falsch.'),
+      409: tr('Konflikt. Prüfe den aktuellen Stand und versuche es erneut.'),
+      403: tr('Zugriff verweigert.'),
+      404: tr('Diese Ressource ist nicht verfügbar.'),
+      429: tr('Zu viele Versuche. Bitte kurz warten.'),
+      501: tr('Die Medien-API ist auf diesem Server noch nicht eingerichtet.'),
     };
-    super(messages[status] ?? 'Dienst momentan nicht erreichbar.');
+    super(messages[status] ?? tr('Dienst momentan nicht erreichbar.'));
   }
 }
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {

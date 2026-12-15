@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '$lib/i18n.svelte';
   import { post } from '$lib/catalog';
   import { resource } from '$lib/resource.svelte';
   import Status from '$lib/Status.svelte';
@@ -11,6 +12,11 @@
     allowed: number[];
     blocked: number[];
     mfa: boolean;
+    max_mbps: number;
+    mobile_mbps: number;
+    max_height: number;
+    max_transcodes: number;
+    output_codec: string;
   };
   const directory = resource<{
     users: Account[];
@@ -34,6 +40,11 @@
           allowed: [],
           blocked: [],
           mfa: false,
+          max_mbps: 0,
+          mobile_mbps: 0,
+          max_height: 0,
+          max_transcodes: 0,
+          output_codec: 'h264',
         };
     password = '';
     message = '';
@@ -48,7 +59,7 @@
       await post('admin/users', { ...fields, password });
       account = undefined;
       directory.retry();
-      message = 'Konto gespeichert.';
+      message = tr('Konto gespeichert.');
     } catch (e) {
       message = (e as Error).message;
     } finally {
@@ -60,8 +71,10 @@
 
 <section class="panel">
   <div class="row flex-wrap">
-    <h2>Konten & Rechte</h2>
-    <button class="primary" onclick={() => edit()}>Konto anlegen</button>
+    <h2>{tr('Konten & Rechte')}</h2>
+    <button class="primary" onclick={() => edit()}>
+      {tr('Konto anlegen')}
+    </button>
   </div>
   <Status source={directory} />
   {#each directory.data?.users ?? [] as user}
@@ -72,7 +85,7 @@
       <strong>{user.username}</strong><span class="muted">
         {user.role === 'admin' ? 'Admin' : 'User'}
         {user.mfa ? '· 2FA' : ''}
-        {user.enabled ? '' : '· Gesperrt'}
+        {user.enabled ? '' : tr('· Gesperrt')}
       </span>
     </button>
   {/each}
@@ -85,10 +98,10 @@
       save();
     }}
   >
-    <h2>{account.id ? account.username : 'Neues Konto'}</h2>
+    <h2>{account.id ? account.username : tr('Neues Konto')}</h2>
     <div class="pair">
       <label>
-        Benutzername<input
+        {tr('Benutzername')}<input
           required
           disabled={!!account.id}
           maxlength="64"
@@ -96,15 +109,17 @@
         />
       </label>
       <label>
-        Rolle<select bind:value={account.role}>
+        {tr('Rolle')}<select bind:value={account.role}>
           <option value="user">User</option><option value="admin">Admin</option>
         </select>
       </label>
     </div>
     <label>
-      {account.id ? 'Passwort zurücksetzen (optional)' : 'Passwort'}<input
+      {account.id
+        ? tr('Passwort zurücksetzen (optional)')
+        : tr('Passwort')}<input
         type="password"
-        placeholder="Mindestens 16 Zeichen"
+        placeholder={tr('Mindestens 16 Zeichen')}
         autocomplete="new-password"
         minlength="16"
         maxlength="256"
@@ -113,7 +128,9 @@
       />
     </label>
     <label>
-      <input type="checkbox" bind:checked={account.enabled} />Konto aktiv
+      <input type="checkbox" bind:checked={account.enabled} />{tr(
+        'Konto aktiv',
+      )}
     </label>
     <label>
       <input
@@ -122,19 +139,73 @@
         onchange={(event) => {
           if (account && !event.currentTarget.checked) account.allowed = [];
         }}
-      />Whitelist erzwingen
+      />{tr('Whitelist erzwingen')}
     </label>
     <p class="muted text-sm">
-      Eine aktive, leere Whitelist sperrt alle Szenen. Ein gesperrtes Tag hat
-      immer Vorrang.
+      {tr(
+        'Eine aktive, leere Whitelist sperrt alle Szenen. Ein gesperrtes Tag hat immer Vorrang.',
+      )}
     </p>
+    <fieldset class="limits">
+      <legend>{tr('Wiedergabe')}</legend>
+      <div class="pair">
+        <label>
+          {tr('Maximale Bitrate (Mbit/s)')}<input
+            type="number"
+            min="0"
+            max="100"
+            required
+            bind:value={account.max_mbps}
+          />
+        </label>
+        <label>
+          {tr('Mobiles Limit (Mbit/s)')}<input
+            type="number"
+            min="0"
+            max="100"
+            required
+            bind:value={account.mobile_mbps}
+          />
+        </label>
+        <label>
+          {tr('Maximale Auflösung')}<select bind:value={account.max_height}>
+            <option value={0}>
+              {tr('Unbegrenzt')}
+            </option>{#each [480, 720, 1080, 2160] as h}<option value={h}>
+                {h}p
+              </option>{/each}
+          </select>
+        </label>
+        <label>
+          {tr('Parallele Transcodes')}<input
+            type="number"
+            required
+            min="0"
+            max="8"
+            bind:value={account.max_transcodes}
+          />
+        </label>
+        <label>
+          {tr('Ausgabecodec')}<select bind:value={account.output_codec}>
+            <option value="h264">H.264</option><option value="hevc">
+              HEVC / H.264
+            </option>
+          </select>
+        </label>
+      </div>
+      <p class="muted text-sm mt-3">
+        {tr(
+          '0 bedeutet kein Kontolimit. Mobil gilt der niedrigere positive Wert.',
+        )}
+      </p>
+    </fieldset>
     {#each groups as group}
       {#if group === 'blocked' || account.whitelist}
         <div>
           <label>
             {group === 'allowed' ? 'Whitelist' : 'Blacklist'}<input
               type="search"
-              placeholder="Inhalts-Tag suchen"
+              placeholder={tr('Inhalts-Tag suchen')}
               bind:value={query[group]}
             />
           </label>
@@ -167,14 +238,18 @@
                 >
                   + {tag.name}
                 </button>
-              {:else}<span class="muted">Keine weiteren Treffer</span>{/each}
+              {:else}<span class="muted">
+                  {tr('Keine weiteren Treffer')}
+                </span>{/each}
             </div>
           {/if}
         </div>
       {/if}
     {/each}
     <div class="actions">
-      <button class="primary" disabled={busy}>Konto speichern</button><button
+      <button class="primary" disabled={busy}>
+        {tr('Konto speichern')}
+      </button><button
         type="button"
         class="soft"
         onclick={() => {
@@ -182,7 +257,7 @@
           password = '';
         }}
       >
-        Abbrechen
+        {tr('Abbrechen')}
       </button>
     </div>
   </form>

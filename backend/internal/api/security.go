@@ -96,6 +96,26 @@ func (s *server) verifyFactor(r *http.Request, tx *sql.Tx, id int64, enc []byte,
 }
 func (s *server) securityRoutes(router chi.Router) {
 	router.Post("/api/auth/setup", s.setup)
+	router.Post("/api/auth/language", func(w http.ResponseWriter, r *http.Request) {
+		u, e := s.current(r)
+		if e != nil {
+			w.WriteHeader(401)
+			return
+		}
+		var input struct{ Language *string }
+		if !decode(w, r, &input) {
+			return
+		}
+		if input.Language == nil || (*input.Language != "" && *input.Language != "de" && *input.Language != "en") {
+			w.WriteHeader(400)
+			return
+		}
+		if _, err := s.db.ExecContext(r.Context(), "UPDATE users SET language=$2 WHERE id=$1", u.ID, *input.Language); err != nil {
+			w.WriteHeader(503)
+			return
+		}
+		w.WriteHeader(204)
+	})
 	router.Post("/api/auth/activate", s.activate)
 	router.Get("/api/auth/sessions", s.sessions)
 	router.Post("/api/auth/revoke", s.sessions)

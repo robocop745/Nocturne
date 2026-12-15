@@ -9,6 +9,7 @@ import (
 	"nocturne/internal/crypto"
 	"nocturne/internal/imaging"
 	"nocturne/internal/scanner"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -109,6 +110,36 @@ func (w *Worker) drain(task job) {
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Hour)
 		err := w.run(ctx, task.instance, task.id, task.file, task.event)
+		if err != nil {
+			event := task.event
+			if event == "" {
+				event = "Sync"
+			}
+			reason := "upstream"
+			var status responseError
+			if errors.As(err, &status) {
+				reason = fmt.Sprintf("http_%d", status)
+			}
+			if ctx.Err() != nil {
+				reason = "timeout"
+			}
+			reportCtx, finish := context.WithTimeout(context.Background(), 5*time.Second)
+			w.Report(reportCtx, task.instance, task.id, event, "", reason)
+			finish()
+		} else if task.id == 0 || task.event == "MovieFileDelete" {
+			w.resolve(ctx, task.instance, task.id)
+		}
+		if task.id == 0 {
+			scan := w.Status().Scan
+			if scan.Completed+1 == scan.Instances {
+				if failure := w.inventory(ctx); failure != nil {
+					reportCtx, finish := context.WithTimeout(context.Background(), 5*time.Second)
+					w.Report(reportCtx, 0, 0, "Inventory", "/media", "read")
+					finish()
+					err = failure
+				}
+			}
+		}
 		cancel()
 		w.mu.Lock()
 		if err != nil {
@@ -164,7 +195,7 @@ func (w *Worker) run(ctx context.Context, instance, id, file int64, event string
 	} else {
 		var m movie
 		e = i.get(ctx, fmt.Sprintf("movie/%d", id), &m)
-		if m.ID != id {
+		if e == nil && m.ID != id {
 			return errors.New("id mismatch")
 		}
 		movies = []movie{m}
@@ -210,6 +241,17 @@ func (w *Worker) run(ctx context.Context, instance, id, file int64, event string
 			return ctx.Err()
 		}
 		err := w.importMovie(ctx, i, m, refs)
+		if err == nil {
+			w.resolve(ctx, instance, m.ID)
+		} else {
+			reason := scanner.Failure{Path: m.MovieFile.Path, Reason: "metadata"}
+			errors.As(err, &reason)
+			label := event
+			if label == "" {
+				label = "Sync"
+			}
+			w.Report(ctx, instance, m.ID, label, reason.Path, reason.Reason)
+		}
 		if err == nil && w.Changed != nil {
 			w.Changed()
 		}
@@ -258,11 +300,18 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs) e
 	}
 	path, e := scanner.Resolve(raw, i.Mappings)
 	if e != nil {
-		return e
+		return scanner.Failure{Path: raw, Reason: "mapping"}
 	}
 	info, e := scanner.Scan(ctx, w.Root, path, w.Cache)
 	if e != nil {
-		return errors.New("media scan failed")
+		var failure scanner.Failure
+		if errors.As(e, &failure) {
+			return failure
+		}
+		if errors.Is(e, os.ErrNotExist) {
+			return scanner.Failure{Path: path, Reason: "missing"}
+		}
+		return scanner.Failure{Path: path, Reason: "read"}
 	}
 	images := append(m.Images, image{CoverType: "poster", RemoteURL: m.RemotePoster})
 	poster := i.cover(ctx, w.Cache, images, "poster", 1000)

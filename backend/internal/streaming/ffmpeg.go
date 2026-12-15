@@ -13,13 +13,24 @@ import (
 )
 
 type Source struct {
-	ID                 int64
+	ID, Owner          int64
 	Path, Video, Audio string
 	Duration           float64
+	Height, MaxHeight  int
+	Mbps, MobileMbps   int
+	MaxTranscodes      int
+	Codec              string
 }
 
+func (s Source) Limit(q string) string {
+	h, _ := strconv.Atoi(q)
+	if s.MaxHeight > 0 && (h > s.MaxHeight || h == 0 && (s.Height == 0 || s.Height > s.MaxHeight)) {
+		return strconv.Itoa(s.MaxHeight)
+	}
+	return q
+}
 func (s Source) Mode(quality string) string {
-	if quality != "original" || !strings.EqualFold(s.Video, "h264") {
+	if s.Mbps > 0 || s.Limit(quality) != "original" || !strings.EqualFold(s.Video, "h264") {
 		return "transcode"
 	}
 	switch strings.ToLower(filepath.Ext(s.Path)) {
@@ -102,7 +113,7 @@ func hdrTransfer(ctx context.Context, root string, s Source) string {
 	return ""
 }
 
-func args(q, encoder string, offset float64, transfer string) []string {
+func encodeArgs(q, encoder string, offset float64, transfer string, mbps int, hevc bool) []string {
 	a := []string{"-nostdin", "-v", "error", "-y", "-threads", "2"}
 	if offset > 0 {
 		a = append(a, "-ss", strconv.FormatFloat(offset, 'f', 3, 64))
@@ -127,8 +138,29 @@ func args(q, encoder string, offset float64, transfer string) []string {
 		} else if encoder == "cuda" {
 			filter = fmt.Sprintf("scale_cuda=-2:%s:format=nv12", h)
 		}
-		a = append(a, "-vf", filter, "-force_key_frames", "expr:gte(t,n_forced*4)", "-b:v", rates[q])
-		if encoder == "cpu" {
+		rate := rates[q]
+		if rate == "" {
+			rate = rates["original"]
+		}
+		if mbps > 0 {
+			// Leave headroom for AAC and muxing. Limit VBV even for lower target profiles.
+			cap := mbps*1000 - 220
+			target, _ := strconv.Atoi(rate[:len(rate)-1])
+			if strings.HasSuffix(rate, "M") {
+				target *= 1000
+			}
+			rate = strconv.Itoa(min(cap, target)) + "k"
+			a = append(a, "-maxrate", strconv.Itoa(cap)+"k", "-bufsize", strconv.Itoa(cap*2)+"k")
+		}
+		a = append(a, "-vf", filter, "-force_key_frames", "expr:gte(t,n_forced*4)", "-b:v", rate)
+		if hevc {
+			if encoder == "cpu" {
+				a = append(a, "-c:v", "libx265", "-preset", "veryfast", "-x265-params", "pools=2:frame-threads=2:log-level=error")
+			} else {
+				a = append(a, "-c:v", "hevc_nvenc", "-preset", "p4")
+			}
+			a = append(a, "-tag:v", "hvc1")
+		} else if encoder == "cpu" {
 			a = append(a, "-c:v", "libx264", "-preset", "veryfast", "-threads", "4")
 		} else {
 			a = append(a, "-c:v", "h264_nvenc", "-preset", "p4")

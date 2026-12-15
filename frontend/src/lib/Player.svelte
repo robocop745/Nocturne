@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '$lib/i18n.svelte';
   import { onMount } from 'svelte';
   import Play from '@lucide/svelte/icons/play';
   import Pause from '@lucide/svelte/icons/pause';
@@ -9,7 +10,14 @@
   import RotateCw from '@lucide/svelte/icons/rotate-cw';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import type Hls from 'hls.js';
-  import { api, post, time, type Stream, type Detail } from './catalog';
+  import {
+    ApiError,
+    api,
+    post,
+    time,
+    type Stream,
+    type Detail,
+  } from './catalog';
   import { cues, type Cue } from './trickplay';
   let { scene, start }: { scene: Detail; start: number } = $props();
   let video: HTMLVideoElement, frame: HTMLDivElement;
@@ -56,7 +64,7 @@
         saveError = '';
       })
       .catch(() => {
-        saveError = 'Fortschritt konnte nicht gespeichert werden.';
+        saveError = tr('Fortschritt konnte nicht gespeichert werden.');
       });
   }
   function wake() {
@@ -83,8 +91,14 @@
   function position(value: number) {
     return Math.max(0, Math.min(value, duration));
   }
+  let disableHEVC = false,
+    resumePlayback = false;
+  let codec = $state<Stream['codec']>(),
+    output = $state('');
   async function load(at: number, autoplay: boolean) {
     request?.abort();
+    codec = undefined;
+    resumePlayback = autoplay;
     const controller = (request = new AbortController());
     const { signal } = controller;
     loading = true;
@@ -105,19 +119,30 @@
           '&offset_seconds=' +
           at.toFixed(3) +
           '&client=' +
-          client,
+          client +
+          (matchMedia('(pointer:coarse)').matches ? '&mobile=1' : '') +
+          (!disableHEVC &&
+          video.canPlayType('application/vnd.apple.mpegurl') &&
+          video.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"')
+            ? '&hevc=1'
+            : ''),
         { signal },
       );
       if (signal.aborted) return;
       offset = stream.offset_seconds;
       mode = stream.mode;
       encoder = stream.encoder;
+      codec = stream.codec;
+      output =
+        stream.quality && stream.quality !== 'original'
+          ? stream.quality + 'p'
+          : '';
       const url = new URL(stream.url, location.origin);
       if (
         url.origin !== location.origin ||
         !url.pathname.startsWith('/api/media/')
       )
-        throw new Error('Ungültige Medienadresse.');
+        throw new Error(tr('Ungültige Medienadresse.'));
       video.addEventListener(
         'loadedmetadata',
         () => {
@@ -141,11 +166,11 @@
         const { default: Hls } = await import('hls.js');
         if (signal.aborted) return;
         if (!Hls.isSupported())
-          throw new Error('HLS wird von diesem Browser nicht unterstützt.');
+          throw new Error(tr('HLS wird von diesem Browser nicht unterstützt.'));
         engine = new Hls({ startPosition: Math.max(0, at - offset) });
         engine.on(Hls.Events.ERROR, (_, data) => {
           if (data.fatal && !signal.aborted) {
-            failure = 'Stream unterbrochen.';
+            failure = tr('Stream unterbrochen.');
             loading = false;
           }
         });
@@ -155,7 +180,10 @@
     } catch (e) {
       if (!signal.aborted) {
         loading = false;
-        failure = (e as Error).message;
+        failure =
+          e instanceof ApiError && e.status === 429
+            ? tr('Transcode-Limit erreicht. Beende eine andere Wiedergabe.')
+            : (e as Error).message;
       }
     }
   }
@@ -264,6 +292,15 @@
     const rect = (e.currentTarget as HTMLInputElement).getBoundingClientRect();
     preview = position(((e.clientX - rect.left) / rect.width) * duration);
   }
+  function release() {
+    if (mode === 'transcode' || mode === 'remux')
+      void post('scenes/' + scene.id + '/stop', { client }, true).catch(
+        () => {},
+      );
+  }
+  export function resume() {
+    void load(position(scene.progress_seconds), true);
+  }
   onMount(() => {
     client = crypto.getRandomValues(new Uint32Array(4)).join('-');
     duration = scene.duration_seconds || 0;
@@ -285,6 +322,7 @@
     }, 10000);
     return () => {
       save();
+      release();
       request?.abort();
       controller.abort();
       clearTimeout(retry);
@@ -297,13 +335,19 @@
   });
 </script>
 
-<svelte:window onkeydown={shortcut} onpagehide={() => save()} />
+<svelte:window
+  onkeydown={shortcut}
+  onpagehide={(event) => {
+    save();
+    if (!event.persisted) release();
+  }}
+/>
 <div
   class="player"
   bind:this={frame}
   onpointermove={wake}
   role="group"
-  aria-label="Videoplayer"
+  aria-label={tr('Videoplayer')}
 >
   <!-- svelte-ignore a11y_media_has_caption (Only source media is available) -->
   <video
@@ -331,7 +375,12 @@
     }}
     onerror={() => {
       if (video.hasAttribute('src')) {
-        failure = 'Video kann nicht geladen werden.';
+        if (codec === 'hevc' && !disableHEVC) {
+          disableHEVC = true;
+          void load(current, loading ? resumePlayback : playing);
+          return;
+        }
+        failure = tr('Video kann nicht geladen werden.');
         loading = false;
       }
     }}
@@ -342,7 +391,7 @@
   ></video>
   <button
     class="surface"
-    aria-label="Wiedergabe umschalten"
+    aria-label={tr('Wiedergabe umschalten')}
     onclick={(e) => {
       if (!lastTap || Date.now() - lastTap > 500) toggle();
     }}
@@ -363,7 +412,7 @@
   {#if failure}<div class="failure">
       <p>{failure}</p>
       <button class="soft" onclick={() => load(current, true)}>
-        Erneut versuchen
+        {tr('Erneut versuchen')}
       </button>
     </div>{/if}
   <div class="controls" class:quiet={hidden} onfocusin={wake}>
@@ -395,7 +444,7 @@
         max={duration}
         step="0.1"
         disabled={loading}
-        aria-label="Zeitposition"
+        aria-label={tr('Zeitposition')}
         value={dragging ? (preview ?? current) : current}
         onpointerdown={(e) => {
           e.preventDefault();
@@ -425,24 +474,27 @@
       />
     </div>
     <div class="flex items-center gap-1">
-      <button aria-label={playing ? 'Pause' : 'Abspielen'} onclick={toggle}>
+      <button aria-label={playing ? 'Pause' : tr('Abspielen')} onclick={toggle}>
         {#if playing}<Pause />{:else}<Play />{/if}
       </button>
       <button
         class="wide"
-        aria-label="10 Sekunden zurück"
+        aria-label={tr('10 Sekunden zurück')}
         onclick={() => skip(-10)}
       >
         <RotateCcw />
       </button>
       <button
         class="wide"
-        aria-label="10 Sekunden vor"
+        aria-label={tr('10 Sekunden vor')}
         onclick={() => skip(10)}
       >
         <RotateCw />
       </button>
-      <button aria-label="Ton umschalten" onclick={() => (muted = !muted)}>
+      <button
+        aria-label={tr('Ton umschalten')}
+        onclick={() => (muted = !muted)}
+      >
         {#if muted}<VolumeX />{:else}<Volume2 />{/if}
       </button>
       <span class="tabular-nums">{time(current)} / {time(duration)}</span>
@@ -458,9 +510,12 @@
             : mode === 'remux'
               ? 'Remux'
               : ''}
-      </span>
+      </span>{#if codec}<span class="wide">
+          {codec === 'hevc' ? 'HEVC' : 'H.264'}
+          {output}
+        </span>{/if}
       <select
-        aria-label="Qualität"
+        aria-label={tr('Qualität')}
         value={quality}
         onchange={(e) => {
           quality = e.currentTarget.value;
@@ -473,7 +528,9 @@
             {q}p
           </option>{/each}
       </select>
-      <button aria-label="Vollbild" onclick={fullscreen}><Maximize /></button>
+      <button aria-label={tr('Vollbild')} onclick={fullscreen}>
+        <Maximize />
+      </button>
     </div>
   </div>
 </div>

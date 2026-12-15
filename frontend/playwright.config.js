@@ -5,6 +5,7 @@ export default defineConfig({
   outputDir: 'test-results',
   workers: 1,
   use: {
+    locale: 'de-DE',
     baseURL,
     launchOptions: { executablePath: process.env.CHROMIUM_PATH },
   },

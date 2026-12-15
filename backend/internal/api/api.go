@@ -42,8 +42,9 @@ type server struct {
 	peers         map[string]*rate.Limiter
 }
 type user struct {
-	MFA    bool `json:"mfa"`
-	Enroll bool `json:"enroll"`
+	Language string `json:"language"`
+	MFA      bool   `json:"mfa"`
+	Enroll   bool   `json:"enroll"`
 
 	ID   int64  `json:"id"`
 	Name string `json:"username"`
@@ -182,7 +183,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	// Serialize login with activation, password reset and account suspension.
-	err = tx.QueryRowContext(ctx, "SELECT role,totp_secret FROM users WHERE id=$1 AND enabled AND password_hash=$2 FOR UPDATE", u.ID, hash).Scan(&u.Role, &secret)
+	err = tx.QueryRowContext(ctx, "SELECT role,totp_secret,language FROM users WHERE id=$1 AND enabled AND password_hash=$2 FOR UPDATE", u.ID, hash).Scan(&u.Role, &secret, &u.Language)
 	if err != nil {
 		w.WriteHeader(401)
 		return

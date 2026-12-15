@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '$lib/i18n.svelte';
   import { goto, afterNavigate } from '$app/navigation';
   import { page } from '$app/state';
   import Search from '@lucide/svelte/icons/search';
@@ -69,17 +70,17 @@
     onkeydown={(e) => {
       if (e.key === 'Escape') open = false;
     }}
-    aria-label="Suche"
+    aria-label={tr('Suche')}
     bind:this={input}
     autocomplete="off"
-    placeholder="Szenen, Performer, Tags …"
+    placeholder={tr('Szenen, Performer, Tags …')}
     bind:value={term}
     onfocus={() => (open = true)}
     oninput={typing}
   />
   {#if term}<button
       type="button"
-      aria-label="Leeren"
+      aria-label={tr('Leeren')}
       onclick={() => {
         term = '';
         input.focus();
@@ -107,7 +108,7 @@
             <Hash />{item.name}
           </a>{/each}
       {/if}
-      <button><Search />In der Bibliothek suchen</button>
+      <button><Search />{tr('In der Bibliothek suchen')}</button>
     </div>
   {/if}
 </form>

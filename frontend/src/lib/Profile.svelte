@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tr } from '$lib/i18n.svelte';
   import { post, type User } from './catalog';
   import { resource } from './resource.svelte';
   import Status from './Status.svelte';
@@ -21,7 +22,10 @@
     busy = true;
     error = '';
     try {
-      if (path === 'setup') setup = await post('auth/setup', data);
+      if (path === 'language') {
+        await post('auth/language', data);
+        location.reload();
+      } else if (path === 'setup') setup = await post('auth/setup', data);
       else if (path === 'activate') {
         codes = (await post<{ codes: string[] }>('auth/activate', data)).codes;
         setup = undefined;
@@ -32,6 +36,7 @@
       }
     } catch (e) {
       error = (e as Error).message;
+      if (path === 'language') me.retry();
     } finally {
       busy = false;
       password = '';
@@ -41,30 +46,45 @@
 </script>
 
 <div class="manage">
-  <h1>Profil & Sicherheit</h1>
+  <h1>{tr('Profil & Sicherheit')}</h1>
   <Status source={me} />
+  {#if me.data && !required && !codes.length && !setup}<label class="language">
+      {tr('Sprache')}<select
+        disabled={busy}
+        value={me.data.language ?? ''}
+        onchange={(e) =>
+          action('language', { language: e.currentTarget.value })}
+      >
+        <option value="">{tr('Browsersprache')}</option><option value="de">
+          Deutsch
+        </option><option value="en">English</option>
+      </select>
+    </label>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
   <section class="panel">
-    <h2>Zwei-Faktor-Authentifizierung</h2>
+    <h2>{tr('Zwei-Faktor-Authentifizierung')}</h2>
     {#if codes.length}
       <p>
-        Speichere diese einmaligen Wiederherstellungscodes jetzt an einem
-        sicheren Ort. Jeder Code ersetzt genau einmal den zweiten Faktor.
+        {tr(
+          'Speichere diese einmaligen Wiederherstellungscodes jetzt an einem sicheren Ort. Jeder Code ersetzt genau einmal den zweiten Faktor.',
+        )}
       </p>
       <pre class="select-all overflow-x-auto">{codes.join('\n')}</pre>
       <button class="primary" onclick={() => location.reload()}>
-        Codes gesichert
+        {tr('Codes gesichert')}
       </button>
     {:else if me.data?.mfa}<p class="text-emerald-300">
-        Aktiv für {me.data.username}
+        {tr('Aktiv für')}
+        {me.data.username}
       </p>
     {:else if setup}
       <p>
-        Scanne den QR-Code in deiner Authenticator-App und bestätige ihn
-        innerhalb von zehn Minuten.
+        {tr(
+          'Scanne den QR-Code in deiner Authenticator-App und bestätige ihn innerhalb von zehn Minuten.',
+        )}
       </p>
       <img
-        alt="QR-Code für Authenticator"
+        alt={tr('QR-Code für Authenticator')}
         width="260"
         height="260"
         src={setup.qr}
@@ -77,7 +97,7 @@
         }}
       >
         <label>
-          Bestätigungscode<input
+          {tr('Bestätigungscode')}<input
             required
             pattern={'[0-9]{6}'}
             inputmode="numeric"
@@ -85,13 +105,13 @@
             bind:value={code}
           />
         </label>
-        <button disabled={busy} class="primary">2FA aktivieren</button>
+        <button disabled={busy} class="primary">{tr('2FA aktivieren')}</button>
       </form>
     {:else if me.data}
       <p>
         {required
-          ? 'Für dieses Konto ist 2FA vorgeschrieben.'
-          : 'Schütze dein Konto mit einer Authenticator-App.'}
+          ? tr('Für dieses Konto ist 2FA vorgeschrieben.')
+          : tr('Schütze dein Konto mit einer Authenticator-App.')}
       </p>
       <form
         onsubmit={(e) => {
@@ -100,40 +120,44 @@
         }}
       >
         <label>
-          Aktuelles Passwort<input
+          {tr('Aktuelles Passwort')}<input
             type="password"
             autocomplete="current-password"
             required
             bind:value={password}
           />
         </label>
-        <button disabled={busy} class="primary">QR-Code erstellen</button>
+        <button disabled={busy} class="primary">
+          {tr('QR-Code erstellen')}
+        </button>
       </form>
     {/if}
   </section>
   {#if !required}
     <section class="panel">
       <div class="row flex-wrap">
-        <h2>Aktive Sitzungen</h2>
-        <button class="soft" onclick={sessions.retry}>Aktualisieren</button>
+        <h2>{tr('Aktive Sitzungen')}</h2>
+        <button class="soft" onclick={sessions.retry}>
+          {tr('Aktualisieren')}
+        </button>
       </div>
       <Status source={sessions} />
       {#each sessions.data ?? [] as item}
         <div class="border-t border-white/10 py-3">
           <strong>
-            {item.current ? 'Dieses Gerät' : 'Andere Sitzung'} · {new Date(
+            {item.current ? tr('Dieses Gerät') : tr('Andere Sitzung')} · {new Date(
               item.last_seen,
-            ).toLocaleString('de-DE')}
+            ).toLocaleString(tr('de-DE'))}
           </strong>
           <p class="muted text-sm my-2 break-all">
-            {item.agent || 'Unbekanntes Gerät'}
+            {item.agent || tr('Unbekanntes Gerät')}
           </p>
           {#if !item.current}<button
               disabled={busy}
               class="soft"
               onclick={() => action('revoke', { id: item.id })}
             >
-              Widerrufen
+              {tr('Widerrufen')}
             </button>{/if}
         </div>
       {/each}
@@ -142,7 +166,7 @@
         disabled={busy || !sessions.data?.some((s) => !s.current)}
         onclick={() => action('revoke', { others: true })}
       >
-        Alle anderen Sitzungen widerrufen
+        {tr('Alle anderen Sitzungen widerrufen')}
       </button>
     </section>
   {/if}

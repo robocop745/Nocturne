@@ -1,0 +1,68 @@
+<script lang="ts">
+  import { tr } from '$lib/i18n.svelte';
+  import { onMount } from 'svelte';
+  import { resource } from '$lib/resource.svelte';
+  import Status from '$lib/Status.svelte';
+  import JobPanel from './JobPanel.svelte';
+  type Issue = {
+    instance_id: number;
+    movie_id: number;
+    seen_at: string;
+    event: string;
+    path: string;
+    reason: string;
+  };
+  const report = resource<{ issues: Issue[] }>(() => 'admin/issues');
+  const reasons: Record<string, string> = {
+    timeout: tr('Zeitlimit erreicht'),
+    unassigned: tr('Keine Zuordnung im Katalog'),
+    read: tr('Datei oder Ordner nicht lesbar'),
+    missing: tr('Pfad fehlt'),
+    mapping: tr('Ungültige Pfadzuordnung'),
+    ffprobe: tr('FFprobe konnte die Datei nicht analysieren'),
+    thumbnail: tr('Vorschaubild fehlgeschlagen'),
+    metadata: tr('Ungültige Metadaten oder Datenbankfehler'),
+    upstream: tr('Whisparr-Anfrage fehlgeschlagen'),
+    queue: tr('Webhook-Warteschlange voll'),
+    payload: tr('Ungültiges Webhook-Ereignis'),
+  };
+  onMount(() => {
+    const timer = setInterval(() => {
+      if (!document.hidden && !report.loading) report.retry();
+    }, 5000);
+    return () => clearInterval(timer);
+  });
+</script>
+
+<JobPanel scan={true} />
+<section class="panel">
+  <div class="row">
+    <h2>{tr('Medien & Fehler')}</h2>
+    <button class="soft" onclick={report.retry}>{tr('Aktualisieren')}</button>
+  </div>
+  <p class="muted text-sm">
+    {tr(
+      'Die letzten 500 offenen Meldungen. Nach einer Korrektur die Bibliothek erneut scannen.',
+    )}
+  </p>
+  {#if !report.data}<Status source={report} />{/if}
+  {#each report.data?.issues ?? [] as issue}
+    <article class="border-t border-white/10 pt-4">
+      <div class="row flex-wrap gap-2">
+        <strong class="text-rose-200">
+          {reasons[issue.reason] ?? 'Whisparr HTTP ' + issue.reason.slice(5)}
+        </strong><time class="muted text-sm">
+          {new Date(issue.seen_at).toLocaleString(tr('de-DE'))}
+        </time>
+      </div>
+      <p class="muted">
+        {issue.event === 'Inventory'
+          ? tr('Dateiabgleich')
+          : issue.event}{#if issue.instance_id}
+          {tr('· Instanz')} {issue.instance_id}{/if}{#if issue.movie_id}
+          {tr('· Film')} {issue.movie_id}{/if}
+      </p>
+      {#if issue.path}<code>{issue.path}</code>{/if}
+    </article>
+  {:else}{#if report.data}<p>{tr('Keine offenen Meldungen')}</p>{/if}{/each}
+</section>

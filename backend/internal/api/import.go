@@ -25,7 +25,7 @@ func (s *server) current(r *http.Request) (user, error) {
 	}
 	e = s.db.QueryRowContext(r.Context(), `WITH touched AS (
  UPDATE sessions SET last_seen=now() WHERE digest=$1 AND last_seen<now()-interval '30 seconds')
- SELECT id,username,role,totp_secret IS NOT NULL FROM sessions JOIN users ON user_id=id WHERE enabled AND digest=$1 AND expires_at>now()`, digest(c.Value)).Scan(&u.ID, &u.Name, &u.Role, &u.MFA)
+ SELECT id,username,role,totp_secret IS NOT NULL,language FROM sessions JOIN users ON user_id=id WHERE enabled AND digest=$1 AND expires_at>now()`, digest(c.Value)).Scan(&u.ID, &u.Name, &u.Role, &u.MFA, &u.Language)
 	u.Enroll = s.required(u)
 	if u.Enroll {
 		switch r.URL.Path {
@@ -100,11 +100,15 @@ func (s *server) importRoutes(router chi.Router, worker *whisparr.Worker) {
 				return
 			}
 			if r.Method == "DELETE" {
+				if in.ID <= 0 {
+					w.WriteHeader(400)
+					return
+				}
 				if worker.Status().Running {
 					w.WriteHeader(409)
 					return
 				}
-				result, e := s.db.ExecContext(ctx, "DELETE FROM whisparr_instances WHERE id=$1", in.ID)
+				result, e := s.db.ExecContext(ctx, `WITH cleared AS (DELETE FROM media_issues WHERE instance_id=$1) DELETE FROM whisparr_instances WHERE id=$1`, in.ID)
 				if e != nil {
 					w.WriteHeader(503)
 					return
@@ -265,6 +269,7 @@ func (s *server) importRoutes(router chi.Router, worker *whisparr.Worker) {
 			Movie, MovieFile struct{ ID int64 }
 		}
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&event) != nil {
+			worker.Report(r.Context(), id, 0, "Webhook", "", "payload")
 			w.WriteHeader(400)
 			return
 		}
@@ -274,10 +279,12 @@ func (s *server) importRoutes(router chi.Router, worker *whisparr.Worker) {
 			return
 		case "Download", "Rename", "MovieFileDelete":
 		default:
+			worker.Report(r.Context(), id, 0, "Webhook", "", "payload")
 			w.WriteHeader(400)
 			return
 		}
 		if event.Movie.ID <= 0 {
+			worker.Report(r.Context(), id, 0, "Webhook", "", "payload")
 			w.WriteHeader(400)
 			return
 		}
@@ -287,6 +294,7 @@ func (s *server) importRoutes(router chi.Router, worker *whisparr.Worker) {
 			return
 		}
 		if !worker.Start(id, event.Movie.ID, event.MovieFile.ID, event.EventType) {
+			worker.Report(r.Context(), id, event.Movie.ID, event.EventType, "", "queue")
 			w.Header().Set("Retry-After", "10")
 			w.WriteHeader(503)
 			return

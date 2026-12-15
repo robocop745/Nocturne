@@ -134,6 +134,10 @@ func read(root *os.Root, path string) ([]os.DirEntry, error) {
 	defer f.Close()
 	return f.ReadDir(-1)
 }
+
+type Failure struct{ Path, Reason string }
+
+func (f Failure) Error() string { return f.Reason }
 func Scan(ctx context.Context, base, path string, cache imaging.Cache) (Info, error) {
 	root, e := os.OpenRoot(base)
 	if e != nil {
@@ -148,7 +152,7 @@ func Scan(ctx context.Context, base, path string, cache imaging.Cache) (Info, er
 	defer f.Close()
 	m, e := probe(ctx, f)
 	if e != nil {
-		return m, e
+		return m, Failure{path, "ffprobe"}
 	}
 	parent := filepath.Dir(rel)
 	dirs, e := read(root, parent)
@@ -167,7 +171,7 @@ func Scan(ctx context.Context, base, path string, cache imaging.Cache) (Info, er
 		folder := filepath.Join(parent, d.Name())
 		files, e := read(root, folder)
 		if e != nil {
-			return m, e
+			return m, Failure{"/media/" + folder, "read"}
 		}
 		sort.Slice(files, func(i, j int) bool { return natural(files[i].Name(), files[j].Name()) })
 		for i, item := range files {
@@ -182,17 +186,17 @@ func Scan(ctx context.Context, base, path string, cache imaging.Cache) (Info, er
 			p := filepath.Join(folder, item.Name())
 			img, e := root.Open(p)
 			if e != nil {
-				return m, e
+				return m, Failure{"/media/" + p, "read"}
 			}
 			info, e := probe(ctx, img)
 			if e != nil {
 				img.Close()
-				return m, e
+				return m, Failure{"/media/" + p, "ffprobe"}
 			}
 			thumb, e := cache.Convert(ctx, img, 400)
 			img.Close()
 			if e != nil {
-				return m, e
+				return m, Failure{"/media/" + p, "thumbnail"}
 			}
 			m.Pictures = append(m.Pictures, Picture{"/media/" + p, thumb, info.Width, info.Height, i})
 		}

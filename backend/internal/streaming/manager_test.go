@@ -24,7 +24,7 @@ func TestMode(t *testing.T) {
 	}
 	for _, q := range []string{"480", "720", "1080"} {
 		for _, enc := range []string{"cuda", "nvenc", "cpu"} {
-			s := strings.Join(args(q, enc, 12.5, ""), " ")
+			s := strings.Join(encodeArgs(q, enc, 12.5, "", 0, false), " ")
 			if !strings.Contains(s, "-ss 12.500") || strings.Index(s, "-ss") > strings.Index(s, "-i ") || !strings.Contains(s, ":"+q) {
 				t.Fatal(s)
 			}
@@ -185,5 +185,47 @@ func TestHEVC(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestOutputPolicy(t *testing.T) {
+	s := Source{ID: 5, Owner: 4, Path: "/media/input.mp4", Video: "h264", Height: 1080, MaxHeight: 480, MaxTranscodes: 1, Mbps: 1, Codec: "hevc"}
+	if s.Mode("original") != "transcode" || s.Limit("720") != "480" || s.Limit("original") != "480" {
+		t.Fatal("height cap not enforced")
+	}
+	line := strings.Join(encodeArgs("480", "cpu", 0, "", 1, true), " ")
+	if !strings.Contains(line, "-maxrate 780k") || !strings.Contains(line, "-b:v 780k") {
+		t.Fatal(line)
+	}
+	encoders, _ := exec.Command("ffmpeg", "-hide_banner", "-encoders").Output()
+	if !strings.Contains(string(encoders), "libx265") {
+		t.Skip("requires libx265")
+	}
+	root := t.TempDir()
+	if out, e := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x540:rate=5", "-t", "1", "-c:v", "libx264", filepath.Join(root, "input.mp4")).CombinedOutput(); e != nil {
+		t.Fatal(e, string(out))
+	}
+	ctx := t.Context()
+	m := New(ctx, root, t.TempDir(), false, time.Minute)
+	defer m.Clear()
+	id, e := m.Start("a", s, "original", 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	f, e := m.Asset(ctx, "a", id, s.ID, "index.m3u8")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer f.Close()
+	out, e := exec.Command("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,height", "-of", "csv=p=0", f.Name()).CombinedOutput()
+	if e != nil || !strings.Contains(string(out), "hevc,480") || m.Codec(ctx, "a", id, s.ID) != "hevc" {
+		t.Fatal(e, string(out))
+	}
+	if _, e = m.Start("b", s, "720", 0); e != ErrLimit {
+		t.Fatal("second stream admitted", e)
+	}
+	m.StopOwner(4)
+	if len(m.Status()) != 0 {
+		t.Fatal("owner still streaming")
 	}
 }

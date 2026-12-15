@@ -85,6 +85,7 @@ const user = { username: 'test', role: 'admin' };
 const routes = {
   health: { postgres: true, meilisearch: true },
   'auth/me': user,
+  'auth/sessions': [],
   'auth/login': user,
   home: { resume: [scene], recent: [scene], favorites: [], sets: [set] },
   photos: [set],

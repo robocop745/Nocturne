@@ -24,6 +24,7 @@
           alt=""
         />
       {:else}<Film size={34} />{/if}
+      <div class="shade"></div>
       <div class="marks">
         {#if scene?.height}<span>{resolution(scene.height)}</span>{/if}
         {#if scene?.has_pictures || 'count' in item}<span>
@@ -40,6 +41,9 @@
       {#if scene}
         <span class="duration">{time(scene.duration_seconds)}</span>
         <div class="play"><Play size={22} fill="currentColor" /></div>
+        {#if resume}<span class="resume-time">
+            {time(scene.progress_seconds)}
+          </span>{/if}
         {#if scene.progress_seconds > 0 && scene.duration_seconds > 0}<div
             class="progress"
           >

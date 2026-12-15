@@ -50,6 +50,9 @@ type movie struct {
 
 var client = &http.Client{Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
+type responseError int
+
+func (e responseError) Error() string { return fmt.Sprintf("Whisparr HTTP %d", e) }
 func (i Instance) get(ctx context.Context, path string, out any) error {
 	req, e := http.NewRequestWithContext(ctx, "GET", i.URL+"/api/v3/"+path, nil)
 	if e != nil {
@@ -62,7 +65,7 @@ func (i Instance) get(ctx context.Context, path string, out any) error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return fmt.Errorf("Whisparr %s: %d", path, res.StatusCode)
+		return responseError(res.StatusCode)
 	}
 	return json.NewDecoder(io.LimitReader(res.Body, 256<<20)).Decode(out)
 }
