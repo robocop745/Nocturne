@@ -336,3 +336,41 @@ test('one-handed quick mix, play and gallery on small screens', async ({
     .poll(() => page.locator('video').evaluate((v) => v.currentTime))
     .toBeGreaterThanOrEqual(5);
 });
+
+test('empty dashboard links directly to the Whisparr tab for admins', async ({
+  page,
+}) => {
+  await page.route('**/api/home', (r) =>
+    r.fulfill({ json: { resume: [], recent: [], sets: [], favorites: [] } }),
+  );
+  await page.route('**/api/admin/whisparr', (r) => r.fulfill({ json: [] }));
+  await page.goto('/');
+  await expect(page.locator('.vacancies h2')).toHaveText([
+    'Weiterschauen',
+    'Zuletzt hinzugefügt',
+    'Neue Foto-Sets',
+    'Favoriten',
+  ]);
+  await page.setViewportSize({ width: 320, height: 680 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    320,
+  );
+  await page.getByRole('link', { name: 'Whisparr & Scan' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Whisparr v3' }),
+  ).toBeVisible();
+});
+
+test('regular accounts see localized empty hints without admin actions', async ({
+  page,
+}) => {
+  await page.route('**/api/auth/me', (r) =>
+    r.fulfill({ json: { role: 'user', username: 'test', language: 'en' } }),
+  );
+  await page.goto('/');
+  await expect(
+    page.getByText('Select the heart on a scene to save it here.'),
+  ).toBeVisible();
+  await expect(page.locator('.rail')).toHaveCount(3);
+  await expect(page.locator('a[href^="/admin"]')).toHaveCount(0);
+});

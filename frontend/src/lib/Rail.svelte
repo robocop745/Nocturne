@@ -51,9 +51,7 @@
         </button>
       </div>{/if}
   </div>
-  {#if items.length}
-    <div class="rail" bind:this={rail} bind:clientWidth={width} use:measure>
-      {#each items as item}<Card {item} {resume} />{/each}
-    </div>
-  {:else}<p class="muted text-sm">{tr('Noch keine Einträge')}</p>{/if}
+  <div class="rail" bind:this={rail} bind:clientWidth={width} use:measure>
+    {#each items as item}<Card {item} {resume} />{/each}
+  </div>
 </section>

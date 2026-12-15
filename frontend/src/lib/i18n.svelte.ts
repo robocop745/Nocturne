@@ -1,4 +1,18 @@
 const english = {
+  'Whisparr & Scan': 'Whisparr & scan',
+  'Noch keine Szenen in deiner Bibliothek.': 'Your library has no scenes yet.',
+  'Pausiere eine Szene, um hier weiterzuschauen.':
+    'Pause a scene to pick up where you left off.',
+  'Nach dem Scan erscheinen hier neue Szenen.':
+    'New scenes appear here after a scan.',
+  'Der Scan findet Bilder im Ordner „Pictures“ neben dem Video.':
+    'The scan finds photos in the Pictures folder next to the video.',
+  'Tippe auf das Herz einer Szene, um sie hier zu speichern.':
+    'Select the heart on a scene to save it here.',
+  'Deine gespeicherten Filter': 'Your saved filters',
+  'Neue Szenen in Ultra HD.': 'Discover new scenes in Ultra HD.',
+  'Vom Video direkt zur Galerie.': 'Jump from video to gallery.',
+  'Für später markiert und noch offen.': 'Saved for later and still unwatched.',
   Mixe: 'Mixes',
   'Mixe verwalten': 'Manage mixes',
   'Ungesehen in 4K': 'Unwatched in 4K',
@@ -93,7 +107,6 @@ const english = {
   'Alle anderen Sitzungen widerrufen': 'Revoke all other sessions',
   Zurück: 'Back',
   Weiter: 'Next',
-  'Noch keine Einträge': 'Nothing here yet',
   'Fortsetzen ·': 'Resume ·',
   Fortschritt: 'Progress',
   Favorit: 'Favorite',

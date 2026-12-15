@@ -3,6 +3,7 @@
   import { tr } from './i18n.svelte';
   import { post, ApiError } from './catalog';
   import { resource } from './resource.svelte';
+  import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
   import Bookmark from '@lucide/svelte/icons/bookmark';
   import Images from '@lucide/svelte/icons/images';
   import Sparkles from '@lucide/svelte/icons/sparkles';
@@ -13,19 +14,40 @@
   let { library = false }: { library?: boolean } = $props();
   type Mix = { id: number; name: string; query: string };
   const saved = resource<Mix[]>(() => 'mixes');
-  const presets = [
+  const presets = $derived([
     {
       name: tr('Ungesehen in 4K'),
       query: 'height=2160&unseen=1',
       icon: Sparkles,
+      tone: 'purple',
+      description: tr('Neue Szenen in Ultra HD.'),
     },
-    { name: tr('Szenen mit Foto-Set'), query: 'pictures=1', icon: Images },
+    {
+      name: tr('Szenen mit Foto-Set'),
+      query: 'pictures=1',
+      icon: Images,
+      tone: 'mint',
+      description: tr('Vom Video direkt zur Galerie.'),
+    },
     {
       name: tr('Ungesehene Favoriten'),
       query: 'favorite=1&unseen=1',
       icon: Heart,
+      tone: 'pink',
+      description: tr('Für später markiert und noch offen.'),
     },
-  ];
+  ]);
+  const mixes = $derived([
+    ...(saved.data ?? []).map((item) => ({
+      item,
+      name: item.name,
+      query: item.query,
+      icon: Bookmark,
+      tone: 'sky',
+      description: tr('Deine gespeicherten Filter'),
+    })),
+    ...presets.map((preset) => ({ ...preset, item: undefined })),
+  ]);
   let query = $derived.by(() => {
     const params = new URLSearchParams(page.url.searchParams);
     params.delete('page');
@@ -109,25 +131,40 @@
     </button>{/if}
   {#if message}<p role="status" class="muted text-sm">{message}</p>{/if}
   <div class="strip" bind:this={strip}>
-    {#each saved.data ?? [] as mix (mix.id)}
-      <div class="mix" class:current={library && query === mix.query}>
-        <a href={'/library?' + mix.query}>
-          <Bookmark size={18} /><span title={mix.name}>{mix.name}</span>
+    {#each mixes as mix (mix.item?.id ?? mix.query)}
+      {@const current = library && query === mix.query}
+      <div class="mix {mix.tone}" class:current>
+        <a
+          href={'/library?' + mix.query}
+          aria-label={mix.name}
+          aria-current={current ? 'page' : undefined}
+        >
+          <svg
+            class="waves"
+            viewBox="0 0 360 160"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            {#each Array(22) as _, i}
+              <path
+                d={`M-5 ${54 + i * 2} C125 ${-84 + i * 5} 158 ${220 - i * 6} 365 ${-4 + i * 3}`}
+              />
+            {/each}
+          </svg>
+          <span class="symbol"><mix.icon size={23} /></span>
+          <span class="launch"><ArrowUpRight size={19} /></span>
+          <strong title={mix.name}>{mix.name}</strong>
+          <span class="description">{mix.description}</span>
         </a>
-        {#if library}<button
+        {#if library && mix.item}
+          <button
             disabled={busy}
             aria-label={tr('Mix löschen') + ' ' + mix.name}
-            onclick={() => update(mix)}
+            onclick={() => update(mix.item)}
           >
             <Trash size={16} />
-          </button>{/if}
-      </div>
-    {/each}
-    {#each presets as preset}
-      <div class="mix preset" class:current={library && query === preset.query}>
-        <a href={'/library?' + preset.query}>
-          <preset.icon size={18} />{preset.name}
-        </a>
+          </button>
+        {/if}
       </div>
     {/each}
   </div>
@@ -155,65 +192,141 @@
   input {
     min-width: 0;
   }
+
   .strip {
     position: relative;
     display: flex;
-    gap: 10px;
+    gap: clamp(12px, 1.3vw, 22px);
     overflow-x: auto;
     scrollbar-width: thin;
-    padding-block: 4px 8px;
+    scrollbar-color: #ffffff24 transparent;
+    padding-block: 4px 10px;
+    scroll-snap-type: x proximity;
     overflow-anchor: none;
   }
   .mix {
-    flex: none;
-    display: flex;
-    align-items: center;
-    border: 1px solid var(--line);
-    border-radius: 15px;
-    background: #1a1927;
+    --ink: #94cdff;
+    --base: #163964;
+    flex: 1 0 min(86%, 15.5rem);
+    min-width: 0;
+    position: relative;
+    scroll-snap-align: start;
+    border-radius: 20px;
+    overflow: hidden;
+    background:
+      radial-gradient(ellipse at 86% -40%, var(--ink), transparent 58%),
+      linear-gradient(165deg, var(--base) 30%, #10111c 115%);
+    border: 1px solid #ffffff20;
+    transition:
+      border-color 0.2s,
+      transform 0.2s;
+  }
+  .purple {
+    --ink: #c5abff;
+    --base: #493086;
+  }
+  .mint {
+    --ink: #7af2dc;
+    --base: #105155;
+  }
+  .pink {
+    --ink: #ffafcc;
+    --base: #792e53;
+  }
+  .waves {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    stroke: var(--ink);
+    stroke-width: 1;
+    fill: none;
+    opacity: 0.39;
+    mask-image: linear-gradient(35deg, transparent 30%, black 85%);
+    transition: scale 0.4s;
+  }
+  .mint .waves {
+    transform: scaleY(-1) translateY(28%);
+  }
+  .pink .waves {
+    transform: scaleX(-1) translateY(-12%);
   }
   .mix a {
     display: flex;
-    align-items: center;
-    gap: 10px;
-    font-weight: 600;
-    min-height: 52px;
-    padding: 0 16px;
-    font-size: 0.9rem;
+    flex-direction: column;
+    align-items: flex-start;
+    height: 100%;
+    padding: clamp(16px, 1.6vw, 26px);
+    color: white;
+    outline-offset: -4px;
+    border-radius: inherit;
   }
-  .mix span {
-    max-width: min(53vw, 250px);
+  .symbol,
+  .launch {
+    position: relative;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: #10102080;
+    color: var(--ink);
+    width: 42px;
+    height: 42px;
+    margin-bottom: clamp(20px, 2vw, 36px);
+  }
+  .launch {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    width: 31px;
+    height: 31px;
+    background: var(--ink);
+    color: #111222;
+    transition: transform 0.2s;
+  }
+  .mix strong {
+    position: relative;
+    margin-top: auto;
+    max-width: 100%;
     overflow: hidden;
-    text-overflow: ellipsis;
     white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: clamp(1.05rem, 1.45vw, 1.36rem);
+    letter-spacing: -0.03em;
   }
-  .mix :global(svg) {
-    color: var(--violet);
+  .description {
+    position: relative;
+    font-size: 0.875rem;
+    color: #f6f5ffe0;
+    margin-top: 3px;
   }
   .mix button {
+    position: absolute;
+    top: 10px;
+    right: 52px;
     width: 44px;
     justify-content: center;
-    border-left: 1px solid var(--line);
+    color: white;
+    border-radius: 50%;
+    background: #10102070;
   }
-  .mix button:hover :global(svg) {
-    color: #ffa3b6;
+  .mix button:hover {
+    background: #92274b;
   }
-  .preset {
-    background: linear-gradient(115deg, #352950, #1a1b29);
+  .mix:is(:hover, :focus-within, .current) {
+    border-color: var(--ink);
   }
-  .preset + .preset {
-    background: linear-gradient(115deg, #193c41, #181e2a);
+  .current {
+    box-shadow: inset 0 0 0 2px var(--ink);
   }
-  .preset + .preset :global(svg) {
-    color: #80e6d3;
-  }
-  .preset + .preset + .preset {
-    background: linear-gradient(115deg, #47273d, #211c2b);
-  }
-  .preset + .preset + .preset :global(svg) {
-    color: #ffa3c2;
-  }
-  .mix:is(:hover, .current) {
-    border-color: var(--violet);
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .mix:hover {
+      transform: translateY(-3px);
+    }
+    .mix:hover .launch {
+      transform: translate(2px, -2px);
+    }
+    .mix:hover .waves {
+      scale: 1.08;
+    }
   }
 </style>

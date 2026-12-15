@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { page } from '$app/state';
   import { tr } from '$lib/i18n.svelte';
   import { onMount } from 'svelte';
   import { api, post } from '$lib/catalog';
@@ -8,7 +9,9 @@
   import Issues from './Issues.svelte';
   import Accounts from './Accounts.svelte';
   import Whisparr from './Whisparr.svelte';
-  let tab = $state('System'),
+  let tab = $derived<string>(
+      page.url.searchParams.get('tab') === 'whisparr' ? 'Whisparr' : 'System',
+    ),
     message = $state(''),
     error = $state(''),
     busy = $state(false);

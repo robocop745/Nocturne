@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { setSession } from '$lib/session';
   import { tr, initLanguage } from '$lib/i18n.svelte';
   import '../app.css';
   import { onMount } from 'svelte';
@@ -24,6 +25,7 @@
   import Button from '$lib/components/ui/button/button.svelte';
   import Search from '$lib/Search.svelte';
   let { children } = $props();
+  setSession(() => user);
   let user = $state<User | null>(null),
     busy = $state(true),
     message = $state(''),
