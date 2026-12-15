@@ -20,7 +20,9 @@ Auf dem Smartphone kannst du die Schnellfilter seitlich verschieben. Unter dem P
 
 ## Schnellstart mit Docker Compose
 
-Du brauchst Docker mit Compose v2 und einen ausgecheckten Projektordner. Die Standardinstallation läuft auf der CPU. Für den ersten Import benötigst du eine erreichbare Whisparr-v3-Instanz mit API-Key und Lesezugriff auf deren Medien.
+Du brauchst einen ausgecheckten Projektordner sowie Docker mit BuildKit und Compose v2. Die Standardinstallation läuft auf der CPU. Für den ersten Import benötigst du eine erreichbare Whisparr-v3-Instanz mit API-Key und Lesezugriff auf deren Medien.
+
+Bei Zertifikatsfehlern oder einem Unternehmensproxy hilft die [Anleitung für TLS und eigene Root-CAs beim Backend-Build](deploy/README.md#tls-beim-backend-build).
 
 1. Im Projektordner die lokale Konfiguration erzeugen. Der Generator verwendet Node.js 24 und überschreibt keine vorhandene Datei. Ohne lokales Node.js funktioniert alternativ der unten gezeigte Docker-Befehl.
 

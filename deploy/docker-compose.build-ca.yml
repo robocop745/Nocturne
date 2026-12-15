@@ -1,0 +1,10 @@
+# Optional CA for backend dependency downloads, never mounted at runtime.
+services:
+  backend:
+    build:
+      secrets:
+        - build_ca
+
+secrets:
+  build_ca:
+    file: ${BUILD_CA_FILE:?Set BUILD_CA_FILE to the absolute path of a trusted PEM root CA}

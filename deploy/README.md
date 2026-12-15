@@ -16,6 +16,23 @@ Der Generator erzeugt vier unabhängige Zufallswerte und überschreibt keine vor
 
 Der erste Start erstellt ADMIN_USER (Standard admin) mit ADMIN_PASSWORD. Den Zugang sicher im Passwortmanager hinterlegen, nach dem Smoke-Test ADMIN_PASSWORD aus .env entfernen und mit `docker compose up -d --no-deps backend` den Container neu erstellen. Änderungen der Variablen setzen kein Passwort zurück. Der Smoke-Test benötigt das aktuelle Passwort und verbraucht zwei Loginversuche. Der Login-Limiter erlaubt pro ermittelter Client-IP fünf Versuche und gibt alle zehn Sekunden einen weiteren frei. Am TLS-Proxy zusätzlich pro Client begrenzen.
 
+### TLS beim Backend-Build
+
+Der Standard-Build benötigt BuildKit und keine Zusatzparameter. Debian Slim enthält anfangs kein CA-Bündel. Nocturne stellt die Debian-Quellen auf HTTPS um und verwendet für APT die öffentlichen Root-CAs des Go-Basisimages. TLS-Prüfung und Debian-Signaturprüfung bleiben aktiv.
+
+Bei `certificate verify failed` zuerst mit `date -u` die Uhr des Docker-Hosts prüfen und bei Abweichungen NTP synchronisieren. Mit `curl -Iv https://deb.debian.org/debian/` den Zertifikatsaussteller prüfen. Der Host kann einer internen CA vertrauen, die im Build fehlt. Scheitert bereits der Abruf der Basisimages, muss der Docker-Daemon bzw. BuildKit selbst dem Registry-Proxy vertrauen.
+
+- Für einen ausgehenden Proxy die Proxy-Variablen in der Shell exportieren und beim Build über `--build-arg HTTP_PROXY --build-arg HTTPS_PROXY --build-arg NO_PROXY` weiterreichen. Bei Bedarf die entsprechenden kleingeschriebenen Variablen für APT übergeben. Keine Zugangsdaten ins Dockerfile schreiben. Die Laufzeitwerte `TRUSTED_PROXIES` und `NO_PROXY` im Compose-Service konfigurieren den Build nicht.
+- Bei TLS-Inspektion das öffentliche Root-Zertifikat der Organisation im PEM-Format aus vertrauenswürdiger Quelle beziehen, den Fingerabdruck prüfen und die Datei außerhalb des Repositorys ablegen. Keinen privaten Schlüssel verwenden. Im Ordner `deploy` nach dem Erzeugen der `.env` ausführen.
+
+```sh
+export BUILD_CA_FILE=/pfad/zur/firmen-root-ca.pem
+docker compose -f docker-compose.yml -f docker-compose.build-ca.yml build --no-cache backend
+docker compose up -d
+```
+
+Die optionale CA gilt nur für den Go-Moduldownload und APT im Backend-Build. Bei CA-Wechsel erneut mit `--no-cache` bauen, da BuildKit Änderungen am Secret-Inhalt nicht als Cache-Schlüssel verwendet. Der laufende Container nutzt das reguläre Debian-CA-Paket. Interne HTTPS-Dienste zur Laufzeit benötigen gegebenenfalls ein separates Vertrauensbündel.
+
 ### Vertrauen in Proxys und 2FA
 
 Compose reserviert 172.30.96.0/28 für die Verbindung zwischen Frontend und Backend. Bei Überschneidungen Subnetz, Frontend-IP und TRUSTED_PROXIES gemeinsam ändern. Ohne Compose vertraut Go standardmäßig nur 127.0.0.1/32 und ::1/128. Ein leerer Wert deaktiviert das Vertrauen. In Compose steht zusätzlich 172.30.96.3/32 für das Frontend. Bei einem vorgeschalteten Proxy dessen genaue Quell-IP ergänzen. Ungeprüfte Client-Netze gehören nicht in diese Liste. Wenn NAT alle Anfragen auf eine Gateway-Adresse umschreibt, den TLS-Proxy direkt im Netzwerk mit fester IP betreiben. Der äußerste Proxy soll fremde Header überschreiben, etwa bei Nginx mit `proxy_set_header X-Forwarded-For $remote_addr` und `proxy_set_header X-Real-IP $remote_addr` in der jeweiligen Direktive. ADDRESS_HEADER in Node nicht setzen. Bei Docker-Hosts mit ausgehendem HTTP-Proxy interne Dienstnamen in NO_PROXY aufnehmen.

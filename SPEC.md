@@ -13,6 +13,8 @@ Nocturne verwaltet eine private Bibliothek pro Installation mit mehreren Konten.
 
 Unraid kann jedes Image einzeln im selben benutzerdefinierten Netzwerk starten. Dienstnamen oder interne URLs konfigurieren, Hostpfade unter /mnt/user/appdata/nocturne getrennt zuordnen. Backend und Frontend laufen unter der gewünschten numerischen UID/GID. Datenbankrechte folgen dem offiziellen Image. Vor Upgrades pg_dump und Schlüssel separat sichern. Erst Datenbank und Suche, dann API und UI starten. /api/health liefert 503 bei Ausfall eines Dienstes. Migrationen laufen serialisiert vor HTTP-Start.
 
+Beim Backend-Build verwendet APT für HTTPS das öffentliche CA-Bündel des Go-Basisimages. Das optionale BuildKit-Secret `build_ca` ergänzt die Vertrauenskette nur für Go-Module und APT. Das kombinierte Bündel liegt temporär im Arbeitsspeicher. Zur Laufzeit gilt der Debian-Vertrauensspeicher. [Konfiguration für TLS-Proxys](deploy/README.md#tls-beim-backend-build)
+
 ## 2. Relationales Modell
 
 Die ausführbare Definition liegt in backend/migrations/001_init.up.sql, backend/migrations/002_whisparr.up.sql, backend/migrations/003_search.up.sql, backend/migrations/004_security.up.sql, backend/migrations/005_media.up.sql und backend/migrations/006_mixes.up.sql. Lokale IDs sind bigint, Zeiten timestamptz, Laufzeiten Sekunden. Externe IDs ersetzen keine lokalen Schlüssel.
