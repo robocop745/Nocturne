@@ -261,6 +261,14 @@ func TestWhisparr(t *testing.T) {
 	if !strings.HasPrefix(call("GET", sprite, "", 200), "RIFF") {
 		t.Fatal("WebP missing")
 	}
+	if s.index != nil {
+		for _, kind := range []string{"thumbnail", "trickplay"} {
+			var found struct{ Total int }
+			if json.Unmarshal([]byte(call("GET", "/api/search?missing="+kind, "", 200)), &found) != nil || found.Total != 0 {
+				t.Fatal("unexpected missing asset", kind, found)
+			}
+		}
+	}
 	type playback struct {
 		Mode, URL string
 		Offset    float64 `json:"offset_seconds"`

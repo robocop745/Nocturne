@@ -28,6 +28,9 @@ func TestSprite(t *testing.T) {
 		}
 		f.Close()
 	}
+	if !w.Available(1, path) {
+		t.Fatal("complete sprite missing")
+	}
 	files, _ := os.ReadDir(w.cache)
 	for _, file := range files {
 		path := filepath.Join(w.cache, file.Name())
@@ -42,5 +45,11 @@ func TestSprite(t *testing.T) {
 				t.Fatal(e, string(out))
 			}
 		}
+	}
+	if err := os.Remove(filepath.Join(w.cache, files[0].Name())); err != nil {
+		t.Fatal(err)
+	}
+	if w.Available(1, path) {
+		t.Fatal("partial sprite reported as available")
 	}
 }

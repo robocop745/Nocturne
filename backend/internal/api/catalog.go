@@ -7,6 +7,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"net/http"
 	"nocturne/internal/search"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,10 +25,11 @@ type entity struct {
 	Gender  string   `json:"gender,omitempty"`
 }
 type catalog struct {
-	s   *server
-	k   signingKey
-	r   *http.Request
-	uid int64
+	s      *server
+	k      signingKey
+	r      *http.Request
+	uid    int64
+	images string
 }
 
 func (c catalog) entities(kind string) ([]entity, error) {
@@ -187,16 +189,38 @@ func (c catalog) find(suggest bool) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	rows, e := c.s.db.QueryContext(ctx, `SELECT s.id FROM scenes s LEFT JOIN user_scene_interactions i ON i.scene_id=s.id AND i.user_id=$1 WHERE visible_scene($1,s.id) AND (NOT $2 OR i.favorite) AND (NOT $3 OR coalesce(i.watch_count,0)=0)`, c.uid, f.Favorite, f.Unseen)
+	// Apply completeness filters to the authorized scope before facet counts and paging.
+	rows, e := c.s.db.QueryContext(ctx, `SELECT s.id,
+ CASE $4::text WHEN 'thumbnail' THEN coalesce(s.poster,'') WHEN 'trickplay' THEN s.path ELSE '' END
+ FROM scenes s LEFT JOIN user_scene_interactions i ON i.scene_id=s.id AND i.user_id=$1
+ WHERE visible_scene($1,s.id) AND (NOT $2 OR i.favorite) AND (NOT $3 OR coalesce(i.watch_count,0)=0)
+ AND ($4 <> 'performers' OR NOT EXISTS (SELECT FROM scene_performers sp WHERE sp.scene_id=s.id))
+ AND ($4 <> 'tags' OR NOT EXISTS (SELECT FROM scene_tags st JOIN tags t ON t.id=st.tag_id WHERE st.scene_id=s.id AND t.source IN ('stashdb','whisparr')))`, c.uid, f.Favorite, f.Unseen, f.Missing)
 	if e != nil {
 		return nil, e
 	}
 	defer rows.Close()
 	var ids []int64
+	var images *os.Root
+	if f.Missing == "thumbnail" {
+		images, _ = os.OpenRoot(c.images)
+		if images != nil {
+			defer images.Close()
+		}
+	}
 	for rows.Next() {
 		var id int64
-		if e = rows.Scan(&id); e != nil {
+		var asset string
+		if e = rows.Scan(&id, &asset); e != nil {
 			return nil, e
+		}
+		if f.Missing == "thumbnail" && images != nil && imageKey.MatchString(asset) {
+			if info, err := images.Stat(asset); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+				continue
+			}
+		}
+		if f.Missing == "trickplay" && c.s.previews != nil && c.s.previews.Available(id, asset) {
+			continue
 		}
 		ids = append(ids, id)
 	}
@@ -269,7 +293,7 @@ func (c catalog) find(suggest bool) (any, error) {
 	sort.Slice(facets["resolutions"], func(i, j int) bool { return facets["resolutions"][i].ID > facets["resolutions"][j].ID })
 	return obj{"scenes": cards, "total": res.TotalHits, "facets": facets}, nil
 }
-func (s *server) catalogRoutes(router chi.Router, k signingKey) {
+func (s *server) catalogRoutes(router chi.Router, k signingKey, images string) {
 	for _, route := range []string{"home", "search", "suggest", "tags", "performers", "performers/{id}", "studios", "studios/{id}"} {
 		router.Get("/api/"+route, func(w http.ResponseWriter, r *http.Request) {
 			u, e := s.current(r)
@@ -277,7 +301,7 @@ func (s *server) catalogRoutes(router chi.Router, k signingKey) {
 				w.WriteHeader(401)
 				return
 			}
-			c := catalog{s, k, r, u.ID}
+			c := catalog{s, k, r, u.ID, images}
 			var id int64
 			if raw := chi.URLParam(r, "id"); raw != "" {
 				id, e = strconv.ParseInt(raw, 10, 64)

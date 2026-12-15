@@ -19,7 +19,17 @@
     type Detail,
   } from './catalog';
   import { cues, type Cue } from './trickplay';
-  let { scene, start }: { scene: Detail; start: number } = $props();
+  let {
+    scene,
+    start,
+    playing = $bindable(false),
+    onStarted,
+  }: {
+    scene: Detail;
+    start: number;
+    playing?: boolean;
+    onStarted: () => void;
+  } = $props();
   let video: HTMLVideoElement, frame: HTMLDivElement;
   let engine: Hls | undefined, request: AbortController | undefined;
   let client = '';
@@ -29,7 +39,6 @@
     offset = 0;
   let current = $state(0),
     duration = $state(0),
-    playing = $state(false),
     muted = $state(false),
     loading = $state(true),
     failure = $state(''),
@@ -74,7 +83,7 @@
       if (playing && !dragging) hidden = true;
     }, 3200);
   }
-  function toggle() {
+  export function toggle() {
     if (loading) return;
     if (!video.paused) {
       video.pause();
@@ -357,6 +366,7 @@
     bind:muted
     onplay={() => {
       playing = true;
+      onStarted();
       hasPlayed = true;
       finished = false;
       wake();
@@ -652,11 +662,20 @@
     }
     .controls select {
       margin-left: auto;
+      min-height: 44px;
+      max-width: 86px;
       font-size: 11px;
       padding: 6px;
     }
     .controls button {
+      min-width: 44px;
+      min-height: 44px;
       padding: 6px;
+    }
+    .controls .tabular-nums {
+      min-width: 0;
+      text-align: center;
+      line-height: 1.1;
     }
     .bigplay {
       padding: 12px;

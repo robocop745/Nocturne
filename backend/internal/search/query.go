@@ -13,7 +13,7 @@ import (
 var Invalid = errors.New("invalid filter")
 
 type Filters struct {
-	Q                string
+	Q, Missing       string
 	Page             int
 	Favorite, Unseen bool
 	clauses          []string
@@ -31,7 +31,12 @@ func values(p url.Values, names ...string) []string {
 	return out
 }
 func Parse(p url.Values, tagFields map[int64]string) (Filters, error) {
-	f := Filters{Q: strings.TrimSpace(p.Get("q")), Page: 1}
+	f := Filters{Q: strings.TrimSpace(p.Get("q")), Page: 1, Missing: p.Get("missing")}
+	switch f.Missing {
+	case "", "performers", "tags", "thumbnail", "trickplay":
+	default:
+		return f, Invalid
+	}
 	if v := p.Get("page"); v != "" {
 		n, e := strconv.Atoi(v)
 		if e != nil || n < 1 || n > 27778 {

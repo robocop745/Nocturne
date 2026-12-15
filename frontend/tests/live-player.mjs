@@ -75,6 +75,18 @@ try {
     await reindex.getByRole('button').click();
     await reindex.getByText('Abgeschlossen').waitFor();
     await reindex.getByText(/Dokumente · Indizes aktiviert/).waitFor();
+    await page.goto(origin + '/library?pictures=1');
+    await page.getByRole('button', { name: 'Mix speichern' }).click();
+    await page.getByLabel('Mix-Name').fill('Fotos');
+    await page.getByRole('button', { name: 'Speichern', exact: true }).click();
+    await page.getByText('Mix gespeichert.').waitFor();
+    await page.goto(origin + '/');
+    await page.getByRole('link', { name: 'Fotos', exact: true }).click();
+    await page.locator('.cards .card').first().waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('pictures'), '1');
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByRole('button', { name: 'Mix löschen Fotos' }).click();
+    await page.getByText('Mix gelöscht.').waitFor();
   }
   assert.deepEqual(errors, []);
 } finally {

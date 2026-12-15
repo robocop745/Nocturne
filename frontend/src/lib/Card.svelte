@@ -7,6 +7,8 @@
   let { item, resume = false }: { item: Scene | PhotoSet; resume?: boolean } =
     $props();
   let scene = $derived('scene_id' in item ? null : item);
+  let image = $derived('cover' in item ? item.cover : scene?.poster);
+  let failed = $state<string>();
   let href = $derived(
     'scene_id' in item
       ? '/scenes/' + item.scene_id + '?set=' + item.id
@@ -17,10 +19,11 @@
 <article class="card">
   <a {href} class="block">
     <div class="poster">
-      {#if scene?.poster || 'cover' in item}
+      {#if image && failed !== image}
         <img
           loading="lazy"
-          src={'cover' in item ? item.cover : scene?.poster}
+          src={image}
+          onerror={() => (failed = image)}
           alt=""
         />
       {:else}<Film size={34} />{/if}

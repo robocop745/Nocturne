@@ -76,8 +76,11 @@ func (w *Worker) version(id int64, path string, f *os.File) (string, error) {
 	if e != nil {
 		return "", e
 	}
+	return versionKey(id, path, st), nil
+}
+func versionKey(id int64, path string, st os.FileInfo) string {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%d:%s:%d:%d", id, path, st.Size(), st.ModTime().UnixNano())))
-	return fmt.Sprintf("%x", sum), nil
+	return fmt.Sprintf("%x", sum)
 }
 func (w *Worker) Open(id int64, path, ext string) (*os.File, error) {
 	f, e := streaming.Open(w.root, path)
@@ -90,6 +93,35 @@ func (w *Worker) Open(id int64, path, ext string) (*os.File, error) {
 		return nil, e
 	}
 	return os.OpenInRoot(w.cache, key+ext)
+}
+
+// A metadata search only needs a stat, without opening each video for playback.
+func (w *Worker) Available(id int64, path string) bool {
+	rel, ok := strings.CutPrefix(path, "/media/")
+	if !ok || filepath.Clean(path) != path || !filepath.IsLocal(rel) {
+		return false
+	}
+	root, err := os.OpenRoot(w.root)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	st, err := root.Stat(rel)
+	return err == nil && st.Mode().IsRegular() && w.complete(versionKey(id, path, st))
+}
+func (w *Worker) complete(key string) bool {
+	root, err := os.OpenRoot(w.cache)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	for _, ext := range []string{".vtt", ".webp"} {
+		info, err := root.Stat(key + ext)
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			return false
+		}
+	}
+	return true
 }
 func (w *Worker) Generate(ctx context.Context, id int64, path string, duration float64, force bool) error {
 	if duration <= 0 {
@@ -105,12 +137,8 @@ func (w *Worker) Generate(ctx context.Context, id int64, path string, duration f
 		return e
 	}
 	target := filepath.Join(w.cache, key)
-	if !force {
-		_, a := os.Stat(target + ".vtt")
-		_, b := os.Stat(target + ".webp")
-		if a == nil && b == nil {
-			return nil
-		}
+	if !force && w.complete(key) {
+		return nil
 	}
 	if e = os.MkdirAll(w.cache, 0700); e != nil {
 		return e

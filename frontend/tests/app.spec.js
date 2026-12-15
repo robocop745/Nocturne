@@ -271,3 +271,68 @@ test.describe('language preferences', () => {
     ).toBe(375);
   });
 });
+
+test('save, reopen and delete a mix with repeated filters', async ({
+  page,
+}) => {
+  let mixes = [];
+  await page.route('**/api/mixes**', (route) => {
+    const req = route.request();
+    if (req.method() === 'GET') return route.fulfill({ json: mixes });
+    if (req.url().endsWith('/delete')) {
+      mixes = mixes.filter((m) => m.id !== req.postDataJSON().id);
+      return route.fulfill({ status: 204 });
+    }
+    const mix = { ...req.postDataJSON(), id: 7 };
+    mixes.push(mix);
+    return route.fulfill({ status: 201, json: mix });
+  });
+  await page.goto(
+    '/library?tag=2&tag=4&exclude=8&performer=1&performer=5&performer_mode=OR&page=2',
+  );
+  await page.getByLabel('Metadaten prüfen').selectOption('thumbnail');
+  await expect(page).toHaveURL(/missing=thumbnail/);
+  await page.getByRole('button', { name: 'Mix speichern' }).click();
+  await page.getByLabel('Mix-Name').fill('Meine Auswahl');
+  await page.getByRole('button', { name: 'Speichern', exact: true }).click();
+  await expect(page.getByText('Mix gespeichert.')).toBeVisible();
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Meine Auswahl' }).click();
+  await expect(page.getByLabel('Metadaten prüfen')).toHaveValue('thumbnail');
+  const params = new URL(page.url()).searchParams;
+  expect(params.getAll('tag')).toEqual(['2', '4']);
+  expect(params.getAll('performer')).toEqual(['1', '5']);
+  expect(params.get('performer_mode')).toBe('OR');
+  expect(params.get('exclude')).toBe('8');
+  expect(params.has('page')).toBe(false);
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: 'Mix löschen Meine Auswahl' }).click();
+  await expect(page.getByRole('link', { name: 'Meine Auswahl' })).toHaveCount(
+    0,
+  );
+});
+test('one-handed quick mix, play and gallery on small screens', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  const fits = async () =>
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(320);
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Ungesehen in 4K' }).click();
+  await expect(page).toHaveURL(/height=2160&unseen=1/);
+  await expect(
+    page.getByRole('button', { name: 'Ungesehen', exact: true }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await fits();
+  await page.goto('/scenes/3');
+  await page.getByRole('button', { name: /Fortsetzen/ }).click();
+  await expect(page.locator('.scene-actions').getByText('Pause')).toBeVisible();
+  await fits();
+  await page.getByRole('button', { name: 'Zur Galerie' }).click();
+  await expect(page.locator('#gallery')).toBeInViewport();
+  await expect
+    .poll(() => page.locator('video').evaluate((v) => v.currentTime))
+    .toBeGreaterThanOrEqual(5);
+});

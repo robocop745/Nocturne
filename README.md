@@ -10,6 +10,14 @@ Nocturne ist eine selbst gehostete Streaming- und Fotogalerie-Plattform für **W
 - **Konten und Rechte** – Persönliche Favoriten, Bewertungen, Verlauf und eigene Tags. Rollen und Tag-Regeln steuern den Zugriff. TOTP mit einmaligen Wiederherstellungscodes kann für Admins oder alle Konten verpflichtend sein.
 - **Bedienung** – Dunkle Oberfläche mit Play-Overlay, Fortschrittsanzeige und „Fortsetzen“ auf der Szenenseite. Unter **Profil → Sprache** lässt sich Deutsch oder Englisch für alle Geräte des Kontos wählen. Ohne Auswahl gilt die Browsersprache mit Deutsch als Rückfall. Titel und Namen aus der Bibliothek bleiben unverändert.
 
+## Mixe und Katalogpflege
+
+Auf **Home** und in der **Bibliothek** öffnen „Ungesehen in 4K“, „Szenen mit Foto-Set“ und „Ungesehene Favoriten“ die passenden Suchergebnisse. Für einen eigenen Mix wählst du in der Bibliothek Filter, Suchtext oder mehrere Tags und Performer aus. Tippe auf **Mix speichern**, vergib einen Namen und bestätige mit **Speichern**. Deine Mixe sind auf allen Geräten deines Kontos verfügbar. Sie zeigen bei jedem Öffnen die aktuellen Treffer innerhalb deiner Zugriffsrechte. In der Bibliothek entfernt das Papierkorb-Symbol einen Mix.
+
+Unter **Bibliothek → Metadaten prüfen** findest du Szenen ohne Performer, ohne Inhalts- und System-Tags, ohne Szenen-Vorschaubild oder ohne vollständiges Trickplay. Eigene Tags zählen dabei nicht als Quelldaten. Auch diese Prüfungen kannst du als Mix speichern. Nach Korrekturen in Whisparr erneut scannen. Fehlendes Trickplay lässt sich unter **Administration → System → Wartung** erzeugen.
+
+Auf dem Smartphone kannst du die Schnellfilter seitlich verschieben. Unter dem Player liegen **Abspielen** bzw. **Fortsetzen** und bei vorhandenen Fotos der direkte Galerie-Sprung mit Bilderanzahl.
+
 ## Schnellstart mit Docker Compose
 
 Du brauchst Docker mit Compose v2 und einen ausgecheckten Projektordner. Die Standardinstallation läuft auf der CPU. Für den ersten Import benötigst du eine erreichbare Whisparr-v3-Instanz mit API-Key und Lesezugriff auf deren Medien.

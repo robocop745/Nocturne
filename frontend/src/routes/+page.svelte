@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Mixes from '$lib/Mixes.svelte';
   import { tr } from '$lib/i18n.svelte';
   import Rail from '$lib/Rail.svelte';
   import Status from '$lib/Status.svelte';
@@ -8,6 +9,7 @@
 </script>
 
 <h1>Home</h1>
+<Mixes />
 <Status source={home} />
 {#if home.data}
   <Rail title={tr('Weiterschauen')} items={home.data.resume} resume />

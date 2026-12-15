@@ -1,5 +1,7 @@
 <script lang="ts">
   import { tr } from '$lib/i18n.svelte';
+  import Play from '@lucide/svelte/icons/play';
+  import Pause from '@lucide/svelte/icons/pause';
   import Heart from '@lucide/svelte/icons/heart';
   import Star from '@lucide/svelte/icons/star';
   import Plus from '@lucide/svelte/icons/plus';
@@ -11,7 +13,17 @@
   let { scene, start, setId }: { scene: Detail; start: number; setId: number } =
     $props();
   let player: Player;
-  let resumed = $state(false);
+  let resumed = $state(false),
+    playing = $state(false);
+  let canResume = $derived(
+    !resumed &&
+      !start &&
+      scene.progress_seconds > 0 &&
+      scene.progress_seconds < scene.duration_seconds,
+  );
+  function gallery() {
+    document.getElementById('gallery')?.scrollIntoView();
+  }
   let saving = $state(false),
     message = $state(''),
     tag = $state(''),
@@ -53,26 +65,38 @@
   }
 </script>
 
-<Player bind:this={player} {scene} {start} />
-{#if !resumed && !start && scene.progress_seconds > 0 && scene.progress_seconds < scene.duration_seconds}
-  <div class="resume-strip">
-    <button
-      class="primary"
-      onclick={() => {
-        resumed = true;
-        player.resume();
-      }}
-    >
-      {tr('Fortsetzen ·')}
-      {time(scene.progress_seconds)}
-    </button>
-    <progress
+<Player
+  bind:this={player}
+  {scene}
+  {start}
+  bind:playing
+  onStarted={() => (resumed = true)}
+/>
+<div class="scene-actions" class:resume-strip={canResume}>
+  <button
+    class="primary"
+    onclick={() => (canResume ? player.resume() : player.toggle())}
+  >
+    {#if playing}<Pause size={18} />Pause{:else}<Play
+        size={18}
+        fill="currentColor"
+      />{canResume
+        ? tr('Fortsetzen ·') + ' ' + time(scene.progress_seconds)
+        : tr('Abspielen')}{/if}
+  </button>
+  {#if canResume}<progress
       aria-label={tr('Fortschritt')}
       value={scene.progress_seconds}
       max={scene.duration_seconds}
-    ></progress>
-  </div>
-{/if}
+    ></progress>{/if}
+  {#if scene.has_pictures}<button
+      class="soft jump"
+      aria-label={tr('Zur Galerie')}
+      onclick={gallery}
+    >
+      <Camera size={19} />{scene.picture_count}
+    </button>{/if}
+</div>
 <div class="row flex-wrap gap-3 mt-6">
   <h1 class="!mb-0">{scene.title}</h1>
   <div class="flex items-center">
@@ -117,10 +141,13 @@
     .filter(Boolean)
     .join(' · ')}
 </p>
-{#if scene.has_pictures}<a href="#gallery" class="soft mt-5">
+{#if scene.has_pictures}<button
+    onclick={gallery}
+    class="soft mt-5 desktop-gallery"
+  >
     <Camera size={17} />{tr('Foto-Galerie (')}{scene.picture_count}
     {tr('Bilder)')}
-  </a>{/if}
+  </button>{/if}
 <div class="flex flex-wrap gap-5 my-7">
   {#each scene.performers as p}
     <a class="flex items-center gap-2" href="/performers/{p.id}">
@@ -184,3 +211,53 @@
     </section>
   {/each}
 {/if}
+
+<style>
+  .scene-actions:not(.resume-strip),
+  .jump {
+    display: none;
+  }
+  .scene-actions progress::-webkit-progress-value {
+    background: var(--violet);
+  }
+  .scene-actions progress::-webkit-progress-bar {
+    background: var(--line);
+  }
+  @media (max-width: 840px) {
+    .scene-actions,
+    .scene-actions:not(.resume-strip) {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 14px 0;
+      max-width: none;
+      flex-wrap: wrap;
+    }
+    .scene-actions button {
+      min-height: 50px;
+      min-width: 50px;
+    }
+    .scene-actions .primary {
+      flex: 1;
+      gap: 6px;
+      min-width: 0;
+      padding-inline: 8px;
+    }
+    .jump {
+      display: inline-flex;
+      gap: 8px;
+    }
+    .scene-actions progress {
+      order: 3;
+      flex-basis: 100%;
+      margin: 0;
+    }
+    .desktop-gallery {
+      display: none;
+    }
+    .row button {
+      min-width: 44px;
+      min-height: 44px;
+    }
+  }
+</style>

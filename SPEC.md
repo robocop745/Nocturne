@@ -15,13 +15,14 @@ Unraid kann jedes Image einzeln im selben benutzerdefinierten Netzwerk starten. 
 
 ## 2. Relationales Modell
 
-Die ausführbare Definition liegt in backend/migrations/001_init.up.sql, backend/migrations/002_whisparr.up.sql, backend/migrations/003_search.up.sql, backend/migrations/004_security.up.sql und backend/migrations/005_media.up.sql. Lokale IDs sind bigint, Zeiten timestamptz, Laufzeiten Sekunden. Externe IDs ersetzen keine lokalen Schlüssel.
+Die ausführbare Definition liegt in backend/migrations/001_init.up.sql, backend/migrations/002_whisparr.up.sql, backend/migrations/003_search.up.sql, backend/migrations/004_security.up.sql, backend/migrations/005_media.up.sql und backend/migrations/006_mixes.up.sql. Lokale IDs sind bigint, Zeiten timestamptz, Laufzeiten Sekunden. Externe IDs ersetzen keine lokalen Schlüssel.
 
 - users enthält eindeutige Namen ohne Beachtung der Großschreibung, Argon2id-PHC-Hash, Rolle admin oder user und optional verschlüsseltes TOTP-Secret. sessions speichert SHA-256-Digests zufälliger Sitzungstoken und absolutes Ablaufdatum. Löschen eines Kontos entfernt Sitzungen und persönliche Daten.
 - whisparr_instances trennt Basis-URL und API-Schlüssel. Für Schlüssel und TOTP je einen AES-256-GCM-Umschlag aus Version, frischem 96-Bit-Nonce, Chiffrat und Authentifizierungstag speichern. Tabellenname und Datensatz-ID als AAD binden. Hauptschlüssel außerhalb der DB verwalten und bei Rotation neu verschlüsseln.
 - scenes ist pro Instanz und Whisparr-ID eindeutig. StashID dient dem instanzübergreifenden Abgleich. Titel, Release-Datum, absoluter Containerpfad, Dauer, Breite, Höhe, Audio-/Videocodec und Studio-FK beschreiben das Medium. studios und performers halten Anzeigenamen und optionale StashIDs. scene_performers und scene_tags bilden n:m mit Rückwärtsindizes ab.
 - tags trennt stashdb (Inhalt), whisparr (System, je Instanz) und custom (privat, je Eigentümer). user_tag_rules ordnet einem Konto Inhalts-Tags als allow oder deny zu. Jeder deny-Treffer sperrt die Szene. Bei aktiver Whitelist muss mindestens ein erlaubtes Tag passen, auch nach Löschung des letzten erlaubten Tags bleibt die Liste aktiv. Ohne Regeln ist der Zugriff frei. Private Labels ändern keine Rechte. Adminrechte für Verwaltung umgehen keine Medienfilter.
 - picture_sets gruppiert pro Szene Unterordner. Der Scanner prüft Pictures, Photos, Images und Gallery ohne Beachtung der Großschreibung neben der Videodatei, verwirft Symlink-Ausbrüche und aktualisiert pictures samt Dimensionen und WebP-Thumbnail-Pfad idempotent. Der Go-Wrapper um die FFmpeg-CLI erzeugt WebP-Derivate im Cache. has_pictures wird beim Scan in derselben Transaktion aus vorhandenen Bildern neu berechnet.
+- mixes speichert id, user_id, name und query. Der Name ist pro Konto eindeutig. Beim Löschen des Kontos werden dessen Mixe entfernt. Gespeichert werden ausschließlich Suchparameter ohne Seitenzahl. Die Ergebnisse werden mit den aktuellen Regeln von visible_scene und den persönlichen Interaktionen neu berechnet.
 - user_scene_interactions enthält je Konto und Szene genau einen Stand mit Fortschritt, Anzahl abgeschlossener Wiedergaben, Favorit, optionalen 1–5 Sternen und Änderungszeit. Weiterschauen liest positive Fortschritte nach Aktualität. Bei Abschluss atomar Zähler erhöhen und Fortschritt zurücksetzen.
 
 ## 3. Suche
@@ -89,8 +90,10 @@ Der geprüfte Go-Stand bietet GET /api/health, POST /api/auth/login, POST /api/a
 
 ### Navigation und Zustand
 
-- Die SvelteKit-Shell prüft die Sitzung vor dem Mounten der Medienseiten. Bei abgelaufener Sitzung wird die Ansicht geschlossen. Die einzige gespeicherte UI-Präferenz ist die kompakte Seitenleiste.
-- / zeigt vier horizontale Reihen. /library ist die kanonische Suchansicht, /library?favorite=1 die Favoritenansicht. Filteränderungen erzeugen History-Einträge. Laufende Texteingaben ersetzen nach 280 ms den aktuellen Eintrag. Neue Anfragen brechen überholte Suchen ab.
+- Die SvelteKit-Shell prüft die Sitzung vor dem Mounten der Medienseiten. Bei abgelaufener Sitzung wird die Ansicht geschlossen. Die kompakte Seitenleiste wird lokal gespeichert, Sprache und Mixe sind kontogebunden.
+- / zeigt vier horizontale Medienreihen. Auf / und /library stehen zusätzlich persönliche Mixe und drei Schnell-Mixe für height=2160&unseen=1, pictures=1 und favorite=1&unseen=1 bereit. Ein Klick öffnet /library mit den zugehörigen Parametern. Speichern und Löschen erfolgen in der Bibliothek.
+- Auf kleinen Bildschirmen scrollen Schnellfilter und Mixe innerhalb ihrer eigenen Zeilen. Die Hauptaktion unter dem Player wechselt zwischen Abspielen, Fortsetzen und Pause. Der Galerie-Sprung lässt die aktive Wiedergabe bestehen. Die mobile Navigation berücksichtigt seitliche und untere Safe-Area-Abstände.
+- /library ist die kanonische Suchansicht, /library?favorite=1 die Favoritenansicht. Filteränderungen erzeugen History-Einträge. Laufende Texteingaben ersetzen nach 280 ms den aktuellen Eintrag. Neue Anfragen brechen überholte Suchen ab.
 - /performers und /studios bieten lokale Namensfilter und Sortierung. /performers/{id} und /studios/{id} zeigen die zugehörigen Medien. /photos öffnet die Set-Übersicht. /scenes/{id}?set=6 springt zur Galerie, ?t=75 startet bei Sekunde 75, soweit der Browser Autoplay erlaubt.
 - Die Web-App nutzt Same-Origin-Anfragen. Der SvelteKit-Proxy erlaubt nur definierte Pfade und Methoden. Er erhält Querystring, Cookie, Origin und Range-Header und reicht gestreamte Antworten mit Status 206 und Content-Range durch. Kein Browserzugriff auf Meilisearch oder Dateisystempfade.
 
@@ -103,6 +106,9 @@ Alle Pfade relativ zu /api. Die TypeScript-Typen in frontend/src/lib/catalog.ts 
 | Methode und Pfad | Verhalten |
 |---|---|
 | GET home | Home mit resume nach letzter Aktivität, recent und sets nach Eingang absteigend sowie favorites |
+| GET mixes | Eigene Mixe als Liste mit id, name, query, neueste zuerst |
+| POST mixes | name mit 1–64 Zeichen und query als URL-Querystring ohne Fragezeichen, maximal 4096 Byte. 201 mit Mix, 409 bei gleichem Namen, 400 bei ungültigen Filtern |
+| POST mixes/delete | id des eigenen Mixes. 204 bei Erfolg, 404 bei fremder oder unbekannter ID |
 | GET suggest?q=… | Suggestions mit scenes, performers und tags, nur sichtbare Treffer |
 | GET search | Results mit scenes, total und facets. 36 Einträge pro Seite, page ab 1 |
 | GET performers, GET studios | Entity[] mit id, name, optionalem image und count |
@@ -116,6 +122,15 @@ Alle Pfade relativ zu /api. Die TypeScript-Typen in frontend/src/lib/catalog.ts 
 | POST scenes/{id}/tags | JSON mit name (1–64 Zeichen). Rechte prüfen, privates Label für Sitzungskonto verknüpfen, Tag mit source custom zurückgeben |
 
 **Suchsemantik.** q enthält Text. tag und performer sind wiederholbare IDs mit tag_mode bzw. performer_mode (AND als Standard oder OR). exclude enthält wiederholbare Tag-IDs, von denen keine vorkommen darf. studio und height sind wiederholbare Werte mit OR innerhalb einer Dimension. pictures=1, unseen=1 und favorite=1 sind optionale Bedingungen. Gruppen werden per AND verknüpft. facets enthält tags, performers, studios und resolutions mit id, name und count. Bei Auflösungen ist id die Pixelhöhe. Auch gewählte Werte mit null Treffern müssen abwählbar bleiben. Die API muss personenbezogene Filter mit SQL abgleichen und darf keine gesperrten Facetten offenlegen. Alternative Parameter sind include_tags, exclude_tags, performers, studios, resolution, has_pictures, unwatched_only und favorites_only. Listen dürfen auch kommasepariert sein. year oder release_year wählen Jahre aus. min_year, max_year, min_duration und max_duration setzen inklusive Grenzen in Jahren bzw. Minuten. Ungesehen bedeutet watch_count gleich null.
+
+**Metadatenfilter.** GET search akzeptiert zusätzlich einen Wert für missing. Die Prüfung schränkt die erlaubte Szenenmenge vor Meilisearch ein und wirkt dadurch auch auf Gesamtzahl, Facetten und Pagination. Dateiprüfungen laufen nur beim jeweiligen Filter und lösen keine Generierung aus.
+
+| missing | Treffer |
+| --- | --- |
+| performers | Keine Zuordnung in scene_performers |
+| tags | Weder StashDB-Inhaltstag noch Whisparr-System-Tag. Persönliche Tags bleiben unberücksichtigt |
+| thumbnail | Fehlender oder ungültiger Poster-Schlüssel oder keine reguläre, nicht leere WebP-Datei im Bildcache |
+| trickplay | Quelldatei nicht verfügbar oder zur aktuellen Dateiversion fehlt die VTT- oder WebP-Datei bzw. sie ist leer |
 
 **Medienzeit.** direct bezeichnet die Originaldatei, remux und transcode HLS. Die Antwort nennt den tatsächlichen absoluten Beginn des zurückgegebenen Streams. Bei vollständigen Dateien ist er null. Der Client setzt die lokale Zeit auf Ziel minus Beginn. Für Remux und Transcode fordert er nach jedem Seek einen neuen Stream mit absoluter Zielzeit an. Die Wiedergabe meldet alle zehn Sekunden, beim Pausieren und am Ende die absolute Position. Bei Qualitätswechsel bleiben Position und Wiedergabestatus erhalten. VTT-Cues nutzen absolute Zeiten und relativ zur VTT auflösbare signierte WebP-URLs mit #xywh=x,y,w,h. Alle Ressourcen liegen unter /api/media/. Für spätes Laden, Range-Zugriffe und lange Sitzungen ist die Gültigkeit der URLs serverseitig zu berücksichtigen.
 

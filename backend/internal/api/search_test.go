@@ -108,6 +108,23 @@ func TestSearchIntegration(t *testing.T) {
 		}
 	}
 	check("q=Aurrora", 1)
+	check("missing=thumbnail&height=2160&unseen=1", 1)
+	check("missing=performers", 0)
+	check("missing=tags", 0)
+	check("missing=trickplay", 1)
+	call("search?missing=unknown", "", 400)
+	call("mixes", `{"name":"Bad","query":"user_id=1"}`, 400)
+	call("mixes", `{"name":"Bad","query":"tag=bad"}`, 400)
+	payload := fmt.Sprintf(`{"name":"Aurora mix","query":"tag=%d&performer=%d&height=2160&page=3"}`, a, p)
+	var saved mix
+	if json.Unmarshal([]byte(call("mixes", payload, 201)), &saved) != nil || saved.ID == 0 || strings.Contains(saved.Query, "page") {
+		t.Fatal(saved)
+	}
+	call("mixes", payload, 409)
+	check(saved.Query, 1)
+	if !strings.Contains(call("mixes", "", 200), saved.Name) {
+		t.Fatal("mix missing")
+	}
 	check(fmt.Sprintf("tag=%d&performer=%d&studio=%d&height=2160&year=2024&min_duration=2&max_duration=2", a, p, parent), 1)
 	check(fmt.Sprintf("exclude_tags=%d", a), 0)
 	check(fmt.Sprintf("include_tags=%d,%d&tag_mode=OR&performers=%d,%d&performer_mode=OR", a, b, p, hp), 1)
@@ -145,6 +162,11 @@ func TestSearchIntegration(t *testing.T) {
 	check(fmt.Sprintf("tag=%d", private.ID), 1)
 	restricted := cookie
 	cookie = admin
+	remove := fmt.Sprintf(`{"id":%d}`, saved.ID)
+	if strings.Contains(call("mixes", "", 200), saved.Name) {
+		t.Fatal("mix leaked")
+	}
+	call("mixes/delete", remove, 404)
 	call("admin/search/reindex", "{}", 202)
 	call("admin/search/reindex", "{}", 409)
 	var status search.ReindexStatus
@@ -173,9 +195,23 @@ func TestSearchIntegration(t *testing.T) {
 	if strings.Contains(call("search", "", 200), "Private") {
 		t.Fatal("private tag leaked")
 	}
+	exec("DELETE FROM scene_performers WHERE scene_id=$1", sid)
+	exec("DELETE FROM scene_tags WHERE scene_id=$1 AND tag_id=$2", sid, a)
+	// A personal tag must not mask missing source metadata.
+	for _, missing := range []string{"tags", "performers"} {
+		var found struct{ Total int }
+		if json.Unmarshal([]byte(call("search?missing="+missing, "", 200)), &found) != nil || found.Total != 1 {
+			t.Fatal(missing, found)
+		}
+	}
+	exec("INSERT INTO scene_tags VALUES ($1,$2)", sid, a)
+	exec("INSERT INTO scene_performers VALUES ($1,$2)", sid, p)
 	cookie = restricted
 	exec("DELETE FROM user_tag_rules WHERE user_id=$1 AND policy='allow'", user)
 	check("", 0)
+	check(saved.Query, 0)
+	call("mixes/delete", remove, 204)
+	call("mixes/delete", remove, 404)
 	call(scene, "", 404)
 	exec("DELETE FROM scenes WHERE id=$1", hidden)
 	if e := idx.Sync(ctx, false); e != nil {

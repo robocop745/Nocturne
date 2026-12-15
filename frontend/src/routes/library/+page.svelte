@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Mixes from '$lib/Mixes.svelte';
   import { tr } from '$lib/i18n.svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
@@ -111,9 +112,9 @@
             aria-label={option.name +
               ' ' +
               (state === 1
-                ? 'eingeschlossen'
+                ? tr('eingeschlossen')
                 : state === -1
-                  ? 'ausgeschlossen'
+                  ? tr('ausgeschlossen')
                   : 'neutral')}
             onclick={() => toggle(group.key, id)}
           >
@@ -140,7 +141,22 @@
     {active || ''}
   </button>
 </div>
-<div class="flex flex-wrap gap-2 mb-6">
+<div class="quick-strip" role="group" aria-label={tr('Schnellfilter')}>
+  <select
+    class:accent={params.has('missing')}
+    aria-label={tr('Metadaten prüfen')}
+    value={params.get('missing') ?? ''}
+    onchange={(e) => {
+      const value = e.currentTarget.value;
+      change((p) => (value ? p.set('missing', value) : p.delete('missing')));
+    }}
+  >
+    <option value="">{tr('Metadaten prüfen')}</option>
+    <option value="performers">{tr('Ohne Performer')}</option>
+    <option value="tags">{tr('Ohne Inhalts- und System-Tags')}</option>
+    <option value="thumbnail">{tr('Ohne Vorschaubild')}</option>
+    <option value="trickplay">{tr('Ohne Trickplay')}</option>
+  </select>
   {#each quick as q}
     <button
       class="soft"
@@ -152,6 +168,7 @@
     </button>
   {/each}
 </div>
+<Mixes library />
 <div class="results">
   <div class="panel filter-panel">{@render filters()}</div>
   <div class="min-w-0" aria-busy={result.loading}>
@@ -199,3 +216,38 @@
     {tr('Treffer anzeigen')}
   </button>
 </dialog>
+
+<style>
+  .quick-strip {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    padding: 4px 2px 10px;
+    margin-bottom: 12px;
+  }
+  .quick-strip :is(button, select) {
+    min-height: 46px;
+    flex: none;
+    border-radius: 28px;
+    white-space: nowrap;
+    font-size: 14px;
+  }
+  .quick-strip select {
+    width: auto;
+    max-width: min(240px, 72vw);
+    text-overflow: ellipsis;
+    field-sizing: content;
+    padding-inline: 14px;
+  }
+  .quick-strip select.accent {
+    background: var(--wash);
+    border-color: var(--violet);
+  }
+  .drawer .segmented button,
+  .drawer .row button,
+  .filter-launch {
+    min-height: 44px;
+    min-width: 44px;
+  }
+</style>

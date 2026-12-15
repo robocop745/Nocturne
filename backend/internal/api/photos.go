@@ -84,7 +84,12 @@ func (s *server) sets(r *http.Request, k signingKey, uid, id int64) ([]photoSet,
 }
 func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 	key := signingKey(rand.Text())
-	s.catalogRoutes(router, key)
+	var images string
+	if worker != nil {
+		images = string(worker.Cache)
+	}
+	s.catalogRoutes(router, key, images)
+	s.mixRoutes(router)
 	if s.streams != nil {
 		s.videoRoutes(router, key, worker.Root)
 	}

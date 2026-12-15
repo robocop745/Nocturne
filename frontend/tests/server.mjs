@@ -83,6 +83,7 @@ const profile = {
 };
 const user = { username: 'test', role: 'admin' };
 const routes = {
+  mixes: [],
   health: { postgres: true, meilisearch: true },
   'auth/me': user,
   'auth/sessions': [],
