@@ -1,4 +1,7 @@
 const english = {
+  Unterordner: 'Subfolder',
+  'Alle Bilder': 'All photos',
+  Hauptordner: 'Root folder',
   Zuordnungen: 'Assignments',
   Entfernen: 'Remove',
   'Szene oder Foto-Set suchen': 'Search for a scene or photo set',

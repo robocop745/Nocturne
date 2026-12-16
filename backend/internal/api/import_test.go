@@ -432,6 +432,66 @@ func TestWhisparr(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	// A nested sidecar extends the existing set. Even identical input bytes have
+	// independent IDs and thumbnail paths, while set tags and favorites survive.
+	var before struct{ Sets []photoSet }
+	if err := json.Unmarshal([]byte(updated), &before); err != nil || len(before.Sets) != 1 {
+		t.Fatal(updated)
+	}
+	originalSet := before.Sets[0]
+	call("POST", localScene+"/interaction", `{"favorite":true}`, 204)
+	call("POST", "/api/labels", fmt.Sprintf(`{"action":"assign","scene":%d,"set":%d,"id":%d}`, video, originalSet.ID, tag), 200)
+	for _, dir := range []string{"Set 10", "Set 2"} {
+		folder := root + "/PictURES/Editors Picks/" + dir
+		if e = os.MkdirAll(folder, 0755); e != nil {
+			t.Fatal(e)
+		}
+		if e = os.WriteFile(folder+"/01.jpg", img, 0400); e != nil {
+			t.Fatal(e)
+		}
+		defer os.Remove(folder + "/01.jpg")
+	}
+	var previous []photo
+	for range 2 {
+		call("POST", base+"/sync", body, 202)
+		wait()
+		var nested struct {
+			Sets     []photoSet
+			Favorite bool
+			Title    string
+			Count    int `json:"picture_count"`
+		}
+		raw := call("GET", localScene, "", 200)
+		if json.Unmarshal([]byte(raw), &nested) != nil || len(nested.Sets) != 1 || nested.Count != 4 || !nested.Favorite || nested.Title != "Updated" {
+			t.Fatal(raw)
+		}
+		current := nested.Sets[0]
+		var attached []entity
+		if current.ID != originalSet.ID || current.Count != 4 || len(current.Pictures) != 4 || json.Unmarshal(current.Tags, &attached) != nil || len(attached) != 1 || attached[0].ID != tag {
+			t.Fatal(string(current.Tags))
+		}
+		pics := current.Pictures
+		names := []string{"Editors Picks/Set 2/01.jpg", "Editors Picks/Set 10/01.jpg", "img_2.jpg", "img_10.jpg"}
+		for i, p := range pics {
+			if p.RelativePath != names[i] || previous != nil && p.ID != previous[i].ID {
+				t.Fatal(i, p.RelativePath)
+			}
+		}
+		if pics[0].ID == pics[1].ID || pics[0].Original == pics[1].Original || pics[0].Thumbnail == pics[1].Thumbnail || pics[2].ID != originalSet.Pictures[0].ID {
+			t.Fatal("picture identity collision")
+		}
+		var keys int
+		if e = pool.QueryRow("SELECT count(DISTINCT thumbnail_webp_path) FROM pictures WHERE set_id=$1", current.ID).Scan(&keys); e != nil || keys != 4 {
+			t.Fatal(keys, e)
+		}
+		for _, p := range pics[:2] {
+			if call("GET", p.Original, "", 200) != string(img) {
+				t.Fatal("wrong original")
+			}
+			call("GET", p.Thumbnail, "", 200)
+		}
+		previous = pics
+	}
 	for _, name := range []string{"/loose2.jpg", "/loose10.jpg"} {
 		if e = os.WriteFile(root+name, img, 0400); e != nil {
 			t.Fatal(e)

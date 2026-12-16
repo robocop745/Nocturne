@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"nocturne/internal/auth"
 	"nocturne/internal/imaging"
-	"nocturne/internal/streaming"
+	"nocturne/internal/scanner"
 	"os"
 	"strings"
 )
@@ -218,12 +218,12 @@ func (s *server) repair(ctx context.Context, root string, cache imaging.Cache) e
 				continue
 			}
 		}
-		file, err := streaming.Open(root, path)
+		file, err := scanner.OpenImage(root, path)
 		if err != nil {
 			log.Printf("cannot open picture %d", id)
 			continue
 		}
-		name, err := cache.Convert(ctx, file, 400)
+		name, err := cache.Thumbnail(ctx, file, path)
 		file.Close()
 		if err != nil {
 			log.Printf("cannot convert picture %d", id)

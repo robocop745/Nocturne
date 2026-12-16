@@ -17,6 +17,7 @@ export type Tag = Entity & {
   source: 'stashdb' | 'whisparr' | 'custom' | 'local';
 };
 export type Photo = {
+  relative_path?: string;
   id: number;
   width: number;
   height: number;

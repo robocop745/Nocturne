@@ -472,3 +472,48 @@ test('manage a private label, assign it to a set and remove it', async ({
   await page.getByText('Löschen').click();
   await expect(page.getByText('Journey')).toHaveCount(0);
 });
+
+test('nested photo filters keep lightbox navigation and downloads in the selected folder', async ({
+  page,
+}) => {
+  const paths = [
+    '01.jpg',
+    'Editors Picks/Set 2/01.jpg',
+    'Editors Picks/Set 2/10.jpg',
+    'Set 10/01.jpg',
+  ];
+  await page.route('**/api/scenes/3', async (route) => {
+    const response = await route.fetch();
+    const scene = await response.json();
+    const set = scene.sets[0];
+    set.pictures = paths.map((relative_path, i) => ({
+      ...set.pictures[0],
+      id: i + 1,
+      relative_path,
+      original: '/api/media/test.webp?signature=test&id=' + (i + 1),
+    }));
+    scene.picture_count = set.count = paths.length;
+    await route.fulfill({ json: scene });
+  });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/scenes/3');
+  const grid = page.locator('.masonry button');
+  const folder = page.getByRole('combobox', { name: 'Unterordner' });
+  await expect(grid).toHaveCount(4);
+  await folder.selectOption({ label: 'Editors Picks/Set 2' });
+  await expect(grid).toHaveCount(2);
+  await grid.first().click();
+  const download = page.getByLabel('Herunterladen');
+  await expect(download).toHaveAttribute('href', /id=2$/);
+  await page.keyboard.press('ArrowRight');
+  await expect(download).toHaveAttribute('href', /id=3$/);
+  await page.keyboard.press('Escape');
+  await folder.selectOption({ label: 'Set 10' });
+  await grid.first().click();
+  await expect(download).toHaveAttribute('href', /id=4$/);
+  await page.keyboard.press('Escape');
+  await folder.selectOption({ label: 'Hauptordner' });
+  await expect(grid).toHaveCount(1);
+  await folder.selectOption({ index: 0 });
+  await expect(grid).toHaveCount(4);
+});

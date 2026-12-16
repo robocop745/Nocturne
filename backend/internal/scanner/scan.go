@@ -23,8 +23,8 @@ type Info struct {
 	Pictures      []Picture
 }
 type Picture struct {
-	Path, Thumbnail      string
-	Width, Height, Order int
+	Directory, Path, Thumbnail string
+	Width, Height, Order       int
 }
 type Mapping struct {
 	From string `json:"from"`
@@ -169,39 +169,89 @@ func Scan(ctx context.Context, base, path string, cache imaging.Cache) (Info, er
 			continue
 		}
 		folder := filepath.Join(parent, d.Name())
-		files, e := read(root, folder)
-		if e != nil {
-			return m, Failure{"/media/" + folder, "read"}
+		var pictures []Picture
+		if e := scanFolder(ctx, root, folder, folder, cache, &pictures); e != nil {
+			return m, e
 		}
-		sort.Slice(files, func(i, j int) bool { return natural(files[i].Name(), files[j].Name()) })
-		for i, item := range files {
-			if !item.Type().IsRegular() {
-				continue
-			}
-			switch strings.ToLower(filepath.Ext(item.Name())) {
-			case ".jpeg", ".jpg", ".png", ".webp", ".avif":
-			default:
-				continue
-			}
-			p := filepath.Join(folder, item.Name())
-			img, e := root.Open(p)
-			if e != nil {
-				return m, Failure{"/media/" + p, "read"}
-			}
-			info, e := probe(ctx, img)
-			if e != nil {
-				img.Close()
-				return m, Failure{"/media/" + p, "ffprobe"}
-			}
-			thumb, e := cache.Convert(ctx, img, 400)
-			img.Close()
-			if e != nil {
-				return m, Failure{"/media/" + p, "thumbnail"}
-			}
-			m.Pictures = append(m.Pictures, Picture{"/media/" + p, thumb, info.Width, info.Height, i})
-		}
+		m.Pictures = append(m.Pictures, pictures...)
 	}
 	return m, nil
+}
+
+// Keep one ordinal sequence per sidecar, sorting each path component naturally.
+func scanFolder(ctx context.Context, root *os.Root, sidecar, folder string, cache imaging.Cache, pictures *[]Picture) error {
+	entries, err := read(root, folder)
+	if err != nil {
+		return Failure{"/media/" + folder, "read"}
+	}
+	sort.Slice(entries, func(i, j int) bool { return natural(entries[i].Name(), entries[j].Name()) })
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		name := filepath.Join(folder, entry.Name())
+		if entry.IsDir() {
+			if err := scanFolder(ctx, root, sidecar, name, cache, pictures); err != nil {
+				return err
+			}
+			continue
+		}
+		if !entry.Type().IsRegular() || !IsImage(name) {
+			continue
+		}
+		path := "/media/" + name
+		file, err := openRegular(root, path)
+		if err != nil {
+			return Failure{path, "read"}
+		}
+		info, err := probe(ctx, file)
+		if err != nil {
+			file.Close()
+			return Failure{path, "ffprobe"}
+		}
+		thumb, err := cache.Thumbnail(ctx, file, path)
+		file.Close()
+		if err != nil {
+			return Failure{path, "thumbnail"}
+		}
+		*pictures = append(*pictures, Picture{Directory: "/media/" + sidecar, Path: path, Thumbnail: thumb, Width: info.Width, Height: info.Height, Order: len(*pictures)})
+	}
+	return nil
+}
+
+func IsImage(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".jpeg", ".jpg", ".png", ".webp", ".avif":
+		return true
+	}
+	return false
+}
+
+// OpenImage applies the same mount and symlink checks to downloads and cache repairs.
+func OpenImage(base, path string) (*os.File, error) {
+	if !IsImage(path) {
+		return nil, os.ErrInvalid
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return openRegular(root, path)
+}
+
+func openRegular(root *os.Root, path string) (*os.File, error) {
+	name, ok := strings.CutPrefix(path, "/media/")
+	if !ok || !filepath.IsLocal(name) || filepath.Clean(path) != path {
+		return nil, os.ErrInvalid
+	}
+	for part := name; part != "."; part = filepath.Dir(part) {
+		st, err := root.Lstat(part)
+		if err != nil || st.Mode()&os.ModeSymlink != 0 || part == name && !st.Mode().IsRegular() {
+			return nil, os.ErrPermission
+		}
+	}
+	return root.Open(name)
 }
 
 // Inspect only explicitly selected inventory entries. Never attach adjacent files implicitly.
@@ -215,18 +265,7 @@ func Inspect(ctx context.Context, base string, paths []string, cache imaging.Cac
 	var result Info
 	var video string
 	for _, path := range paths {
-		if !strings.HasPrefix(path, "/media/") || filepath.Clean(path) != path {
-			return Info{}, "", Failure{path, "mapping"}
-		}
-		name := strings.TrimPrefix(path, "/media/")
-		// Inventory skips symlinks. Reject a replacement link even if it stays under the mount.
-		for part := name; part != "."; part = filepath.Dir(part) {
-			st, e := root.Lstat(part)
-			if e != nil || st.Mode()&os.ModeSymlink != 0 || part == name && !st.Mode().IsRegular() {
-				return Info{}, "", Failure{path, "read"}
-			}
-		}
-		f, e := root.Open(name)
+		f, e := openRegular(root, path)
 		if e != nil {
 			return Info{}, "", Failure{path, "read"}
 		}
@@ -235,15 +274,14 @@ func Inspect(ctx context.Context, base string, paths []string, cache imaging.Cac
 			f.Close()
 			return Info{}, "", Failure{path, "ffprobe"}
 		}
-		switch strings.ToLower(filepath.Ext(name)) {
-		case ".jpeg", ".jpg", ".png", ".webp", ".avif":
-			thumb, e := cache.Convert(ctx, f, 400)
+		if IsImage(path) {
+			thumb, e := cache.Thumbnail(ctx, f, path)
 			f.Close()
 			if e != nil {
 				return Info{}, "", Failure{path, "thumbnail"}
 			}
-			result.Pictures = append(result.Pictures, Picture{path, thumb, info.Width, info.Height, len(result.Pictures)})
-		default:
+			result.Pictures = append(result.Pictures, Picture{Path: path, Thumbnail: thumb, Width: info.Width, Height: info.Height, Order: len(result.Pictures)})
+		} else {
 			f.Close()
 			if video != "" || info.Duration <= 0 {
 				return Info{}, "", Failure{path, "metadata"}

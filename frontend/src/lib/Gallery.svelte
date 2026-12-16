@@ -7,7 +7,16 @@
   import ZoomIn from '@lucide/svelte/icons/zoom-in';
   import ZoomOut from '@lucide/svelte/icons/zoom-out';
   import type { Photo } from './catalog';
-  let { photos }: { photos: Photo[] } = $props();
+  let { photos: all }: { photos: Photo[] } = $props();
+  function folder(p: Photo) {
+    const path = p.relative_path ?? '';
+    return path.substring(0, path.lastIndexOf('/'));
+  }
+  const folders = $derived([...new Set(all.map(folder))]);
+  let selected = $state<string | null>(null);
+  const photos = $derived(
+    selected === null ? all : all.filter((p) => folder(p) === selected),
+  );
   let dialog: HTMLDialogElement;
   let index = $state(0),
     active = $state(false),
@@ -87,10 +96,22 @@
 </script>
 
 <svelte:window onkeydown={key} />
+{#if folders.some(Boolean)}
+  <label class="flex flex-wrap items-center gap-3 mb-4 text-sm muted">
+    {tr('Unterordner')}
+    <select class="max-w-full min-w-0" bind:value={selected}>
+      <option value={null}>{tr('Alle Bilder')} ({all.length})</option>
+      {#each folders as name}
+        <option value={name}>{name || tr('Hauptordner')}</option>
+      {/each}
+    </select>
+  </label>
+{/if}
 <div class="masonry">
-  {#each photos as p, i}
+  {#each photos as p, i (p.id)}
     <button
       aria-label="{tr('Bild')} {i + 1} {tr('öffnen')}"
+      title={p.relative_path}
       onclick={() => show(i)}
     >
       <img

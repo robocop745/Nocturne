@@ -47,3 +47,27 @@ func TestInspectSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenNestedImage(t *testing.T) {
+	base := t.TempDir()
+	if e := os.MkdirAll(base+"/Pictures/Set 2", 0755); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(base+"/Pictures/Set 2/01.JPG", []byte("image"), 0400); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Symlink("Set 2", base+"/Pictures/link"); e != nil {
+		t.Fatal(e)
+	}
+	f, e := OpenImage(base, "/media/Pictures/Set 2/01.JPG")
+	if e != nil {
+		t.Fatal(e)
+	}
+	f.Close()
+	for _, path := range []string{"/media/Pictures/Set 2/../Set 2/01.JPG", "/media/Pictures/link/01.JPG", "/media2/Pictures/Set 2/01.JPG", "/media/../../01.JPG"} {
+		if f, e := OpenImage(base, path); e == nil {
+			f.Close()
+			t.Fatal(path)
+		}
+	}
+}

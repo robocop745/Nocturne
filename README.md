@@ -5,7 +5,7 @@ Nocturne ist eine selbst gehostete Streaming- und Fotogalerie-Plattform für **W
 ## Was kann Nocturne?
 
 - **Bibliothek und Suche** – Szenen nach Performern, Studios, Kategorien und Auflösung durchsuchen. Tags einschließen oder ausschließen und über AND oder OR kombinieren. Facetten zeigen die Trefferzahlen.
-- **Fotos** – Neben einer Videodatei erkennt der Scan die Ordner `Pictures`, `Photos`, `Images` und `Gallery`, unabhängig von der Großschreibung. Die Galerie bietet WebP-Vorschauen, eine Vollbildansicht und den Download des Originals.
+- **Fotos** – Neben einer Videodatei erkennt der Scan die Ordner `Pictures`, `Photos`, `Images` und `Gallery`, unabhängig von der Großschreibung. Er durchsucht alle Unterordner nach JPG, JPEG, PNG, WebP und AVIF. Die Galerie bietet WebP-Vorschauen, eine Vollbildansicht und den Download des Originals.
 - **Video** – Direct Play für kompatible MP4-Dateien, HLS-Remux für H.264 mit ungeeignetem Container oder Tonformat und H.264-Transcoding für HEVC/H.265 oder eine gewählte Qualitätsstufe. Trickplay zeigt beim Spulen Vorschaubilder.
 - **Konten und Rechte** – Persönliche Favoriten, Bewertungen, Verlauf und eigene Tags. Rollen und Tag-Regeln steuern den Zugriff. TOTP mit einmaligen Wiederherstellungscodes kann für Admins oder alle Konten verpflichtend sein.
 - **Bedienung** – Dunkle Oberfläche mit Play-Overlay, Fortschrittsanzeige und „Fortsetzen“ auf der Szenenseite. Unter **Profil → Sprache** lässt sich Deutsch oder Englisch für alle Geräte des Kontos wählen. Ohne Auswahl gilt die Browsersprache mit Deutsch als Rückfall. Titel und Namen aus der Bibliothek bleiben unverändert.
@@ -62,6 +62,12 @@ Bei Zertifikatsfehlern oder einem Unternehmensproxy hilft die [Anleitung für TL
 | Nocturne | `/media/Studio/Film/movie.mkv` |
 
 Trage im Formular **Whisparr-Pfad** `/data/media` und **Nocturne-Pfad** `/media` ein. Fotos in `/srv/videos/Studio/Film/Pictures/` gehören damit zur Szene. Das Medienvolume bleibt schreibgeschützt. Der Scan verarbeitet die von Whisparr gemeldeten Einträge mit Datei. Lose Dateien lassen sich manuell aufnehmen.
+
+### Foto-Sets mit Unterordnern
+
+Dateien wie `Pictures/Editors Picks/01.jpg` und `Pictures/Mia Gold/01.jpg` bleiben im selben Foto-Set der Szene. Beide sind trotz identischer Dateinamen einzeln abrufbar. Die Galerie sortiert Ordner und Dateien natürlich, etwa „Set 2“ vor „Set 10“. Über **Unterordner** kannst du die Ansicht auf einen einzelnen Ordner beschränken. Die Lightbox und die Diashow folgen dieser Auswahl. **Alle Bilder** setzt den Filter zurück.
+
+Für bereits importierte Szenen nach dem Update einmal **Administration → System → Bibliothek scannen** ausführen. Symbolische Links werden übersprungen. Bereits manuell zugeordnete Bilder bleiben in ihrem bisherigen Set.
 
 ### Unzugeordnete Dateien aufnehmen
 

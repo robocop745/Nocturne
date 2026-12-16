@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"mime"
 	"net/http"
+	"nocturne/internal/scanner"
 	"nocturne/internal/whisparr"
 	"os"
 	"path/filepath"
@@ -29,11 +30,12 @@ type photoSet struct {
 	Pictures []photo         `json:"pictures,omitempty"`
 }
 type photo struct {
-	ID        int64  `json:"id"`
-	Width     int    `json:"width"`
-	Height    int    `json:"height"`
-	Thumbnail string `json:"thumbnail"`
-	Original  string `json:"original"`
+	RelativePath string `json:"relative_path,omitempty"`
+	ID           int64  `json:"id"`
+	Width        int    `json:"width"`
+	Height       int    `json:"height"`
+	Thumbnail    string `json:"thumbnail"`
+	Original     string `json:"original"`
 }
 
 var imageKey = regexp.MustCompile(`^[a-f0-9]{64}\.webp$`)
@@ -55,8 +57,8 @@ func (k signingKey) sign(r *http.Request, path string, ttl time.Duration) string
 	return path + "?expires=" + expiry + "&sig=" + k.mac(r, path, expiry)
 }
 func (s *server) sets(r *http.Request, k signingKey, uid, id int64) ([]photoSet, error) {
-	rows, e := s.db.QueryContext(r.Context(), `SELECT set_id,scene_id,title,id,width,height,total,
- CASE WHEN $2::bigint<>0 AND pos=1 THEN coalesce((SELECT json_agg(json_build_object('id',t.id,'name',t.name,'source',t.source) ORDER BY t.name) FROM tags t JOIN set_tags a ON a.tag_id=t.id WHERE a.set_id=ranked.set_id AND (t.owner_id IS NULL OR t.owner_id=$1)),'[]') END FROM (SELECT ps.id AS set_id,s.id AS scene_id,s.title,p.id,p.width,p.height,ps.added_at,p.ordinal,count(*) OVER(PARTITION BY ps.id) AS total,row_number() OVER(PARTITION BY ps.id ORDER BY p.ordinal,p.id) AS pos
+	rows, e := s.db.QueryContext(r.Context(), `SELECT set_id,scene_id,title,id,width,height,total,directory,path,manual,
+ CASE WHEN $2::bigint<>0 AND pos=1 THEN coalesce((SELECT json_agg(json_build_object('id',t.id,'name',t.name,'source',t.source) ORDER BY t.name) FROM tags t JOIN set_tags a ON a.tag_id=t.id WHERE a.set_id=ranked.set_id AND (t.owner_id IS NULL OR t.owner_id=$1)),'[]') END FROM (SELECT ps.id AS set_id,s.id AS scene_id,s.title,ps.directory,p.path,ps.manual,p.id,p.width,p.height,ps.added_at,p.ordinal,count(*) OVER(PARTITION BY ps.id) AS total,row_number() OVER(PARTITION BY ps.id ORDER BY p.ordinal,p.id) AS pos
  FROM picture_sets ps JOIN scenes s ON s.id=ps.scene_id JOIN pictures p ON p.set_id=ps.id
  WHERE ($2::bigint=0 OR s.id=$2) AND visible_scene($1,s.id)
   ) AS ranked WHERE $2<>0 OR pos=1 ORDER BY added_at DESC,set_id,ordinal,id`, uid, id)
@@ -69,7 +71,9 @@ func (s *server) sets(r *http.Request, k signingKey, uid, id int64) ([]photoSet,
 		var set photoSet
 		var p photo
 		var tags []byte
-		if e = rows.Scan(&set.ID, &set.Scene, &set.Title, &p.ID, &p.Width, &p.Height, &set.Count, &tags); e != nil {
+		var directory, path string
+		var manual bool
+		if e = rows.Scan(&set.ID, &set.Scene, &set.Title, &p.ID, &p.Width, &p.Height, &set.Count, &directory, &path, &manual, &tags); e != nil {
 			return nil, e
 		}
 		if len(sets) == 0 || sets[len(sets)-1].ID != set.ID {
@@ -78,6 +82,11 @@ func (s *server) sets(r *http.Request, k signingKey, uid, id int64) ([]photoSet,
 			sets = append(sets, set)
 		}
 		if id != 0 {
+			if !manual && strings.HasPrefix(directory, "/media/") && filepath.Clean(directory) == directory && filepath.Clean(path) == path {
+				if rel, ok := strings.CutPrefix(path, directory+"/"); ok && filepath.IsLocal(rel) {
+					p.RelativePath = rel
+				}
+			}
 			p.Thumbnail = k.url(r, "thumb", p.ID)
 			p.Original = k.url(r, "original", p.ID)
 			last := &sets[len(sets)-1]
@@ -209,24 +218,19 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 			w.WriteHeader(404)
 			return
 		}
-		if kind != "original" && !imageKey.MatchString(file) {
-			w.WriteHeader(404)
-			return
-		}
+		var f *os.File
 		if kind == "original" {
-			if filepath.Clean(file) != file || !strings.HasPrefix(file, "/media/") {
+			f, e = scanner.OpenImage(root, file)
+			if e == nil {
+				w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": filepath.Base(file)}))
+			}
+		} else {
+			if !imageKey.MatchString(file) {
 				w.WriteHeader(404)
 				return
 			}
-			switch strings.ToLower(filepath.Ext(file)) {
-			case ".jpg", ".jpeg", ".png", ".webp", ".avif":
-			default:
-				w.WriteHeader(404)
-				return
-			}
-			w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": filepath.Base(file)}))
+			f, e = os.OpenInRoot(root, file)
 		}
-		f, e := os.OpenInRoot(root, strings.TrimPrefix(file, "/media/"))
 		if e != nil {
 			w.WriteHeader(404)
 			return

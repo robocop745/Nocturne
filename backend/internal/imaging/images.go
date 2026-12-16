@@ -17,6 +17,15 @@ type Cache string
 
 // Only pass a read-only descriptor to the decoder. No network protocols or playlists.
 func (c Cache) Convert(ctx context.Context, f *os.File, width int) (string, error) {
+	return c.convert(ctx, f, width, "")
+}
+
+// Thumbnail separates even byte-identical images stored at different media paths.
+func (c Cache) Thumbnail(ctx context.Context, f *os.File, path string) (string, error) {
+	return c.convert(ctx, f, 400, path)
+}
+
+func (c Cache) convert(ctx context.Context, f *os.File, width int, path string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	dir := string(c)
@@ -39,6 +48,9 @@ func (c Cache) Convert(ctx context.Context, f *os.File, width int) (string, erro
 		return "", e
 	}
 	h := sha256.New()
+	if path != "" {
+		io.WriteString(h, path+"\x00")
+	}
 	n, e := io.Copy(h, out)
 	if e != nil || n == 0 {
 		return "", errors.New("empty webp")

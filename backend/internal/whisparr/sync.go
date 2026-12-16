@@ -407,7 +407,7 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs) e
 	}
 	sets := map[string]int64{}
 	for _, p := range info.Pictures {
-		dir := filepath.Dir(p.Path)
+		dir := p.Directory
 		if sets[dir] == 0 {
 			sets[dir] = key("INSERT INTO picture_sets(scene_id,directory) VALUES($1,$2) ON CONFLICT(scene_id,directory) DO UPDATE SET directory=excluded.directory RETURNING id", sid, dir)
 		}
