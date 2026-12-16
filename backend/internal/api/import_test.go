@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"net/http"
 	"net/http/httptest"
+	"nocturne/internal/cache"
 	"nocturne/internal/config"
 	"nocturne/internal/crypto"
 	"nocturne/internal/db"
@@ -18,6 +19,7 @@ import (
 	"nocturne/internal/whisparr"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -77,7 +79,7 @@ func TestWhisparr(t *testing.T) {
 	}))
 	defer mock.Close()
 	v, _ := crypto.New(strings.Repeat("aa", 32))
-	worker := &whisparr.Worker{DB: pool, Root: root, Cache: imaging.Cache{Dir: t.TempDir()}, Vault: v}
+	worker := &whisparr.Worker{DB: pool, Root: root, Cache: imaging.Cache{Dir: filepath.Join(t.TempDir(), "images")}, Vault: v}
 	router := chi.NewRouter()
 	ctxVideo, stopVideo := context.WithCancel(t.Context())
 	s := &server{ctx: ctxVideo, db: pool, streams: streaming.New(ctxVideo, root, t.TempDir(), false, time.Minute, nil), previews: trickplay.New(ctxVideo, pool, root, t.TempDir(), nil)}
@@ -528,12 +530,27 @@ func TestWhisparr(t *testing.T) {
 		}
 	}
 	checkSet(4)
+	// Cache exhaustion is a storage error, not four broken files. Preserve
+	// the last complete snapshot until the next successful import.
+	worker.Cache.Budget = &cache.Budget{Root: filepath.Dir(worker.Cache.Dir), Max: 1}
+	call("POST", base+"/sync", body, 202)
+	for deadline := time.Now().Add(20 * time.Second); worker.Status().Running && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if st := worker.Status(); st.Running || st.Scan.Failed != 1 || st.Scan.Processed != 0 {
+		t.Fatal(st)
+	}
+	worker.Cache.Budget = nil
+	if !strings.Contains(call("GET", "/api/admin/issues", "", 200), "cache_full") {
+		t.Fatal("missing cache warning")
+	}
+	checkSet(4)
 	bad := root + "/Gallery/empty.jpg"
 	if e = os.WriteFile(bad, nil, 0600); e != nil {
 		t.Fatal(e)
 	}
-	if !strings.Contains(rescan(), "ffprobe") {
-		t.Fatal("missing broken image report")
+	if report := rescan(); !strings.Contains(report, "ffprobe") || strings.Contains(report, "cache_full") {
+		t.Fatal("expected current image warning only", report)
 	}
 	checkSet(4)
 	if e = os.Remove(bad); e != nil {

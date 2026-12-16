@@ -110,6 +110,15 @@ test('proxy preserves signed range and rejects unrelated routes', async ({
   expect(res.headers()['content-range']).toMatch(/^bytes 0-63\//);
   expect((await request.get('/api/internal')).status()).toBe(404);
 });
+test('proxy forwards the retry delay when the webhook queue is full', async ({
+  request,
+}) => {
+  const response = await request.post('/api/webhooks/whisparr', {
+    data: { eventType: 'Download', movie: { id: 42 } },
+  });
+  expect(response.status()).toBe(503);
+  expect(response.headers()['retry-after']).toBe('10');
+});
 test('service worker caches only UI assets and offers an offline fallback', async ({
   page,
   context,

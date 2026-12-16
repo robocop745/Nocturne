@@ -25,7 +25,7 @@ Beim Anmelden die äußeren Anführungszeichen weglassen. Falls der Erststart we
 
 Der erste Start erstellt ADMIN_USER (Standard admin) mit ADMIN_PASSWORD. Den Zugang sicher im Passwortmanager hinterlegen, nach dem Smoke-Test ADMIN_PASSWORD aus .env entfernen und mit `docker compose up -d --no-deps backend` den Container neu erstellen. Änderungen der Variablen setzen kein Passwort zurück. Der Smoke-Test benötigt das aktuelle Passwort und verbraucht zwei Loginversuche. Der Login-Limiter erlaubt pro ermittelter Client-IP fünf Versuche und gibt alle zehn Sekunden einen weiteren frei. Am TLS-Proxy zusätzlich pro Client begrenzen.
 
-### TLS beim Backend-Build
+### TLS beim Docker-Build
 
 Der Standard-Build benötigt BuildKit und keine Zusatzparameter. Debian Slim enthält anfangs kein CA-Bündel. Nocturne stellt die Debian-Quellen auf HTTPS um und verwendet für APT die öffentlichen Root-CAs des Go-Basisimages. TLS-Prüfung und Debian-Signaturprüfung bleiben aktiv.
 
@@ -36,11 +36,11 @@ Bei `certificate verify failed` zuerst mit `date -u` die Uhr des Docker-Hosts pr
 
 ```sh
 export BUILD_CA_FILE=/pfad/zur/firmen-root-ca.pem
-docker compose -f docker-compose.yml -f docker-compose.build-ca.yml build --no-cache backend
+docker compose -f docker-compose.yml -f docker-compose.build-ca.yml build --no-cache backend frontend
 docker compose up -d
 ```
 
-Die optionale CA gilt nur für den Go-Moduldownload und APT im Backend-Build. Bei CA-Wechsel erneut mit `--no-cache` bauen, da BuildKit Änderungen am Secret-Inhalt nicht als Cache-Schlüssel verwendet. Der laufende Container nutzt das reguläre Debian-CA-Paket. Interne HTTPS-Dienste zur Laufzeit benötigen gegebenenfalls ein separates Vertrauensbündel.
+Die optionale CA gilt für den Go-Moduldownload und APT im Backend-Build sowie für npm im Frontend-Build. Bei npm-Fehlern wie `SELF_SIGNED_CERT_IN_CHAIN` zusätzlich die Vertrauenskette für `registry.npmjs.org` prüfen. Bei CA-Wechsel erneut mit `--no-cache` bauen, da BuildKit Änderungen am Secret-Inhalt nicht als Cache-Schlüssel verwendet. Das Secret wird zur Laufzeit in keinem der beiden Container eingebunden. Interne HTTPS-Dienste zur Laufzeit benötigen gegebenenfalls ein separates Vertrauensbündel.
 
 ### Vertrauen in Proxys und 2FA
 

@@ -106,6 +106,10 @@ createServer(async (req, res) => {
     res.setHeader('content-type', type);
     res.end(type === 'application/json' ? JSON.stringify(data) : data);
   }
+  if (path === 'webhooks/whisparr' && req.method === 'POST') {
+    res.writeHead(503, { 'Retry-After': '10' }).end();
+    return;
+  }
   if (path === 'search') {
     const count = p.has('exclude') ? 0 : 1;
     return send({

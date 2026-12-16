@@ -21,14 +21,16 @@ cp deploy/unraid/nocturne-*.xml /boot/config/plugins/dockerMan/templates-user/
 
 Die XML-Dateien enthalten keine echten Zugangsdaten. DockerMan speichert eingegebene Variablen auch bei maskierter Anzeige auf dem Boot-Stick. Schütze Unraid-Zugang und Sicherungen entsprechend. Für Passwort, Meilisearch-Schlüssel, ENCRYPTION_KEY und Admin-Erstpasswort jeweils separat `openssl rand -hex 32` ausführen und die Werte im Passwortmanager sichern.
 
-Bei TLS-Fehlern unter **Settings → Date and Time** die Systemzeit und NTP prüfen. Für einen Proxy mit TLS-Inspektion den Backend-Build oben durch folgenden BuildKit-Aufruf ersetzen. Die geprüfte öffentliche Root-CA als PEM außerhalb des Build-Kontexts speichern.
+Bei TLS-Fehlern unter **Settings → Date and Time** die Systemzeit und NTP prüfen. Für einen Proxy mit TLS-Inspektion die beiden App-Builds oben durch folgende BuildKit-Aufrufe ersetzen. Die geprüfte öffentliche Root-CA als PEM außerhalb des Build-Kontexts speichern.
 
 ```sh
 docker build --no-cache --secret id=build_ca,src=/mnt/user/appdata/nocturne/firmen-root-ca.pem \
   -t nocturne-backend:local backend
+docker build --no-cache --secret id=build_ca,src=/mnt/user/appdata/nocturne/firmen-root-ca.pem \
+  -t nocturne-frontend:local frontend
 ```
 
-Bei explizitem Proxy die exportierten Variablen mit `--build-arg HTTP_PROXY --build-arg HTTPS_PROXY --build-arg NO_PROXY` übergeben. Siehe [TLS beim Backend-Build](../README.md#tls-beim-backend-build) für die Trennung von Registry, Build und Laufzeit.
+Bei explizitem Proxy die exportierten Variablen mit `--build-arg HTTP_PROXY --build-arg HTTPS_PROXY --build-arg NO_PROXY` übergeben. Siehe [TLS beim Docker-Build](../README.md#tls-beim-docker-build) für die Trennung von Registry, Build und Laufzeit.
 
 ## 2. PostgreSQL 17 und Meilisearch
 

@@ -72,6 +72,7 @@ const proxy: RequestHandler = async ({
     'etag',
     'last-modified',
     'content-disposition',
+    'retry-after',
   ]) {
     const value = upstream.headers.get(key);
     if (value) result.set(key, value);

@@ -1,5 +1,9 @@
-# Optional CA for backend dependency downloads, never mounted at runtime.
+# Optional CA for application dependency downloads, never mounted at runtime.
 services:
+  frontend:
+    build:
+      secrets:
+        - build_ca
   backend:
     build:
       secrets:
