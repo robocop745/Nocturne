@@ -202,6 +202,12 @@ Beispiel für die Instanzkonfiguration (api_key durch den echten Schlüssel erse
 
 Der längste passende Verzeichnisprefix gewinnt. Ohne Mapping müssen die gelieferten Pfade bereits unter /media liegen. Admin-Ziele sind vertrauenswürdige interne Dienste. Die API folgt keinen Redirects. Nur Anfragen an dieselbe Origin erhalten den API-Key. Externe Cover werden nur über HTTPS von stashdb.org und Subdomains geladen.
 
+### Eros-Metadaten
+
+Der Import löst eingebettete `credits` und `performerForeignIds` zuerst über das Performer-Verzeichnis auf. Fehlen Zuordnungen, fragt er `GET /api/v3/credit?movieId=<Whisparr-ID>` ab. Dort unterstützt er flache Cast-Einträge mit `personName`, `foreignId` bzw. `performerForeignId` und `images`. Getrennte Listen mit mehreren Namen und IDs werden nicht anhand ihrer Position verknüpft. Bei fehlgeschlagenem Abruf oder leerer Besetzung bleiben bisherige Zuordnungen erhalten.
+
+Für die Szenenvorschau hat `poster` Vorrang vor `screenshot`. Fanart und lokale Foto-Sets bleiben getrennt. Fehler bei der Credit-Abfrage oder beim Laden aller angebotenen Poster und Screenshots erscheinen unter **Meldungen** als `Credits` oder `Poster`. Ein erfolgreicher Folgeimport aktualisiert diese Meldungen.
+
 ### Status im WebUI
 
 Administration → System bietet den Bibliotheks-Scan und den Reindex getrennt an. Im sichtbaren Tab werden beide Statuswerte alle drei Sekunden abgefragt. Der einzelne Full-Sync unter Whisparr und der Bibliotheks-Scan verwenden dieselbe Importpipeline einschließlich ffprobe und Fotoordnern. scan enthält running, instances, completed, processed, failed, optional started_at, finished_at und error. completed zählt geprüfte Instanzen, processed erfolgreich importierte Szenen und failed fehlgeschlagene Szenen oder Instanzabrufe. Die Prüfung weiterer Instanzen läuft nach einem Fehler weiter. Nachfolgende Webhooks überschreiben scan nicht. Beide manuellen Statuswerte liegen im Arbeitsspeicher und gehen beim Backend-Neustart verloren.

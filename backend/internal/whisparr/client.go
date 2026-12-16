@@ -46,6 +46,8 @@ type movie struct {
 	Tags    []int64
 	Genres  []string
 	Credits []credit
+	// Eros versions differ in the shape of the optional summary fields.
+	PerformerForeignIDs, PerformerNames json.RawMessage
 }
 
 var client = &http.Client{Timeout: 45 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}

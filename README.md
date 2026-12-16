@@ -20,6 +20,8 @@ Auf dem Smartphone kannst du die Schnellfilter seitlich verschieben. Unter dem P
 
 ## Bibliothekspfad und Whisparr
 
+Bei Whisparr Eros kann Nocturne die Besetzung über den separaten Credits-Endpunkt ergänzen und einen Screenshot als Szenenvorschau verwenden. Fehlen diese Daten bei früheren Importen, starte nach dem Backend-Update unter **Administration → Whisparr** einen vollständigen Sync. Prüfe danach **Administration → Meldungen** auf `Credits` und `Poster`. Ein Such-Reindex allein lädt keine Metadaten nach.
+
 Unter **Administration → System → Bibliothekspfad** wählst du einen vorhandenen Ordner im Backend-Container. Standard ist `/media`. Speichere den Pfad und starte **Bibliothek scannen** oder unter **Meldungen** den **Lokalen Scan**. Bereits importierte Szenen bleiben sichtbar.
 
 Die Whisparr-Pfadzuordnung übersetzt den Dateipfad vor dem Import. Wenn Whisparr die Bibliothek als `/data/Filme` sieht und Nocturne als `/media/Filme`, ordne diese beiden Pfade einander zu und setze den Bibliothekspfad auf `/media/Filme`. Dann bleibt ein benachbarter Ordner `/media/Quellen` beim lokalen Scan außen vor. [Unraid-Beispiel mit relativen Symlinks](deploy/unraid/br0.md#bibliothek-und-quellen-trennen)

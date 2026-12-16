@@ -180,9 +180,10 @@ func (w *Worker) drain(task job) {
 }
 
 type refs struct {
-	tags    map[int64]string
-	people  map[string]person
-	studios map[string]studio
+	tags      map[int64]string
+	people    map[string]person
+	studios   map[string]studio
+	portraits map[string]string
 }
 
 func (w *Worker) run(ctx context.Context, instance, id, file int64, event string) error {
@@ -233,7 +234,7 @@ func (w *Worker) run(ctx context.Context, instance, id, file int64, event string
 	if e = i.get(ctx, "studio", &studios); e != nil {
 		return e
 	}
-	refs := refs{map[int64]string{}, map[string]person{}, map[string]studio{}}
+	refs := refs{tags: map[int64]string{}, people: map[string]person{}, studios: map[string]studio{}, portraits: map[string]string{}}
 	for _, t := range tags {
 		refs.tags[t.ID] = t.Label
 	}
@@ -337,6 +338,9 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs, l
 	}
 	images := append(m.Images, image{CoverType: "poster", RemoteURL: m.RemotePoster})
 	poster := i.cover(ctx, w.Cache, images, "poster", 1000)
+	if poster == "" {
+		poster = i.cover(ctx, w.Cache, m.Images, "screenshot", 1000)
+	}
 	fanart := i.cover(ctx, w.Cache, images, "fanart", 1920)
 	studio := r.studios[m.StudioForeignID]
 	studioName := first(m.StudioTitle, studio.Title, studio.Name)
@@ -346,7 +350,8 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs, l
 		ref, display, photo string
 	}
 	var cast []performer
-	for _, c := range m.Credits {
+	credits, complete := i.credits(ctx, m, r.people)
+	for _, c := range credits {
 		ref := first(c.PerformerForeignID, c.Performer.ForeignID)
 		p := r.people[ref]
 		name := first(p.FullName, p.Name, c.Performer.Name, c.Performer.FullName)
@@ -361,7 +366,14 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs, l
 		if p.Aliases == nil {
 			p.Aliases = []string{}
 		}
-		cast = append(cast, performer{p, first(ref, "name:"+name), name, i.cover(ctx, w.Cache, append(p.Images, c.Performer.Images...), "", 500)})
+		photo := r.portraits[ref]
+		if photo == "" {
+			photo = i.cover(ctx, w.Cache, append(p.Images, c.Performer.Images...), "", 500)
+			if photo != "" && ref != "" {
+				r.portraits[ref] = photo
+			}
+		}
+		cast = append(cast, performer{p, first(ref, "name:"+name), name, photo})
 	}
 	if m.MovieFileID == 0 {
 		m.MovieFileID = m.MovieFile.ID
@@ -396,10 +408,13 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs, l
 	sid := key(`INSERT INTO scenes(instance_id,whisparr_id,title,path,duration_seconds,width,height,video_codec,audio_codec,bitrate,fps,release_date,stash_id,studio_id,has_pictures,picture_count,poster,fanart,description,file_id)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,'')::date,$13,$14,$15,$16,NULLIF($17,''),NULLIF($18,''),$19,$20)
  ON CONFLICT(instance_id,whisparr_id) DO UPDATE SET title=CASE WHEN scenes.manual THEN scenes.title ELSE excluded.title END,path=excluded.path,duration_seconds=excluded.duration_seconds,width=excluded.width,height=excluded.height,video_codec=excluded.video_codec,audio_codec=excluded.audio_codec,bitrate=excluded.bitrate,fps=excluded.fps,release_date=excluded.release_date,stash_id=excluded.stash_id,studio_id=excluded.studio_id,has_pictures=excluded.has_pictures,picture_count=excluded.picture_count,poster=coalesce(excluded.poster,scenes.poster),fanart=coalesce(excluded.fanart,scenes.fanart),description=CASE WHEN scenes.manual THEN scenes.description ELSE excluded.description END,file_id=excluded.file_id RETURNING id`, i.ID, m.ID, m.Title, path, info.Duration, info.Width, info.Height, info.Video, info.Audio, info.Bitrate, info.FPS, strings.Split(m.ReleaseDate, "T")[0], stash(first(m.StashID, m.ForeignID)), studioID, len(info.Pictures) > 0, len(info.Pictures), poster, fanart, m.Overview, m.MovieFileID)
-	exec("DELETE FROM scene_performers WHERE scene_id=$1", sid)
+	if complete && len(cast) > 0 {
+		exec("DELETE FROM scene_performers WHERE scene_id=$1", sid)
+	}
 	for _, p := range cast {
 		aliases, _ := json.Marshal(p.Aliases)
-		pid := key(`INSERT INTO performers(name,external_ref,stash_id,aliases,gender,image) VALUES($1,$2,$3,$4,$5,NULLIF($6,'')) ON CONFLICT(external_ref) DO UPDATE SET name=excluded.name,aliases=excluded.aliases,gender=excluded.gender,image=coalesce(excluded.image,performers.image),stash_id=excluded.stash_id RETURNING id`, p.display, p.ref, stash(p.StashID), string(aliases), p.Gender, p.photo)
+		pid := key(`INSERT INTO performers(name,external_ref,stash_id,aliases,gender,image) VALUES($1,$2,$3,$4,$5,NULLIF($6,'')) ON CONFLICT(external_ref) DO UPDATE SET name=excluded.name,aliases=CASE WHEN excluded.aliases='[]'::jsonb THEN performers.aliases ELSE excluded.aliases END,
+ gender=coalesce(nullif(excluded.gender,''),performers.gender),image=coalesce(excluded.image,performers.image),stash_id=coalesce(excluded.stash_id,performers.stash_id) RETURNING id`, p.display, p.ref, stash(p.StashID), string(aliases), p.Gender, p.photo)
 		exec("INSERT INTO scene_performers VALUES($1,$2) ON CONFLICT DO NOTHING", sid, pid)
 	}
 	// A missing list is not proof of removal. Never silently drop a deny rule
@@ -462,6 +477,17 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs, l
 	exec(`INSERT INTO media_issues(instance_id,movie_id,event,path,reason)
  SELECT $1,$2,'Sidecar',directory,'retained' FROM picture_sets ps WHERE scene_id=$3 AND NOT manual
  AND NOT EXISTS(SELECT FROM pictures WHERE set_id=ps.id)`, i.ID, m.ID, sid)
+	if !complete {
+		exec("INSERT INTO media_issues(instance_id,movie_id,event,path,reason) VALUES($1,$2,'Credits',$3,'upstream')", i.ID, m.ID, displayPath(path))
+	}
+	if poster == "" {
+		for _, img := range images {
+			if (strings.EqualFold(img.CoverType, "poster") || strings.EqualFold(img.CoverType, "screenshot")) && (img.URL != "" || img.RemoteURL != "") {
+				exec("INSERT INTO media_issues(instance_id,movie_id,event,path,reason) VALUES($1,$2,'Poster',$3,'thumbnail')", i.ID, m.ID, displayPath(path))
+				break
+			}
+		}
+	}
 	for _, issue := range info.Issues {
 		exec(`INSERT INTO media_issues(instance_id,movie_id,event,path,reason) VALUES($1,$2,'Photo',$3,$4) ON CONFLICT DO NOTHING`, i.ID, m.ID, displayPath(issue.Path), issue.Reason)
 	}

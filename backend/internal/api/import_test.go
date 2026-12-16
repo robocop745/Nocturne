@@ -43,7 +43,7 @@ func TestWhisparr(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer pool.Exec("DELETE FROM sessions WHERE digest=$1", digest(session))
-	var incomplete, partialGenres atomic.Bool
+	var incomplete, partialGenres, offline atomic.Bool
 	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Api-Key") != "secret" {
 			w.WriteHeader(401)
@@ -64,7 +64,19 @@ func TestWhisparr(t *testing.T) {
 		case "/api/v3/movie/42":
 			fmt.Fprint(w, m)
 		case "/api/v3/movie/88":
-			fmt.Fprint(w, `{"id":88,"title":"Link","hasFile":true,"movieFile":{"path":"/data/Library/link.mp4"}}`)
+			fmt.Fprint(w, `{"id":88,"title":"Link","hasFile":true,"movieFile":{"path":"/data/Library/link.mp4"},"performerForeignIds":["person88"],"performerNames":["Test Cast"],"images":[{"coverType":"screenshot","url":"/screenshot"}]}`)
+		case "/api/v3/credit":
+			if r.URL.Query().Get("movieId") != "88" || offline.Load() {
+				w.WriteHeader(503)
+				return
+			}
+			fmt.Fprint(w, `[{"personName":"Test Cast","performerId":6,"foreignId":"person88","type":"cast","images":[{"coverType":"headshot","url":"/cover"}]}]`)
+		case "/screenshot":
+			if offline.Load() {
+				w.WriteHeader(503)
+				return
+			}
+			http.ServeFile(w, r, root+"/PictURES/img_2.jpg")
 		case "/api/v3/movie/77":
 			fmt.Fprint(w, `{"id":77,"hasFile":true,"movieFile":{"path":"/data/unknown.mkv"}}`)
 		case "/api/v3/tag":
@@ -195,6 +207,31 @@ func TestWhisparr(t *testing.T) {
 	call("POST", "/api/admin/inventory", "{}", 202)
 	wait()
 	if issues := call("GET", "/api/admin/issues", "", 200); strings.Contains(issues, "link.mp4") || strings.Contains(issues, "movie.mp4") {
+		t.Fatal(issues)
+	}
+	// A sparse Eros movie receives its screenshot and flat credits in place.
+	checkEros := func() {
+		t.Helper()
+		var ok bool
+		err := pool.QueryRow(`SELECT count(*)=1 FROM scenes s JOIN scene_performers sp ON sp.scene_id=s.id JOIN performers p ON sp.performer_id=p.id
+ WHERE s.instance_id=$1 AND s.whisparr_id=88 AND s.poster IS NOT NULL AND p.name='Test Cast' AND p.external_ref='person88' AND p.image IS NOT NULL`, id).Scan(&ok)
+		if err != nil || !ok {
+			t.Fatal("missing Eros metadata", err)
+		}
+	}
+	checkEros()
+	offline.Store(true)
+	call("POST", hook, `{"eventType":"Rename","movie":{"id":88}}`, 202)
+	wait()
+	checkEros()
+	if issues := call("GET", "/api/admin/issues", "", 200); !strings.Contains(issues, "Credits") || !strings.Contains(issues, "Poster") {
+		t.Fatal(issues)
+	}
+	offline.Store(false)
+	call("POST", hook, `{"eventType":"Download","movie":{"id":88}}`, 202)
+	wait()
+	checkEros()
+	if issues := call("GET", "/api/admin/issues", "", 200); strings.Contains(issues, "link.mp4") {
 		t.Fatal(issues)
 	}
 	call("POST", hook, `{"eventType":"MovieFileDelete","movie":{"id":88},"movieFile":{"id":0}}`, 202)
