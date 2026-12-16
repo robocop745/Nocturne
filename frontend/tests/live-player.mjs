@@ -28,10 +28,12 @@ try {
   page.setDefaultTimeout(15000);
   await page.goto(origin + process.argv[2]);
   const video = page.locator('video');
+  await page.locator('.surface').click();
   await page.getByText('Direct Play', { exact: true }).waitFor();
   await page.waitForFunction(
     () => document.querySelector('video')?.readyState >= 2,
   );
+  await video.evaluate((v) => { v.pause(); v.currentTime = 0; });
   await page.getByLabel('Zeitposition').hover();
   await page.locator('.tip image').waitFor();
   await page.getByLabel('Qualität').selectOption('480');

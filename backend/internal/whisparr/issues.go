@@ -4,6 +4,7 @@ import (
 	"context"
 	"io/fs"
 	"log"
+	"nocturne/internal/scanner"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,13 +103,10 @@ func (w *Worker) inventory(ctx context.Context) error {
 		if !d.Type().IsRegular() {
 			return nil
 		}
-		switch strings.ToLower(filepath.Ext(name)) {
-		case ".mp4", ".m4v", ".mkv", ".webm", ".ts", ".m2ts", ".mov", ".avi", ".wmv", ".flv", ".mpg", ".mpeg", ".ogv":
-		case ".jpg", ".jpeg", ".png", ".webp", ".avif":
-		default:
-			return nil
+		if scanner.IsVideo(path) || scanner.IsImage(path) {
+			return report(path, "unassigned")
 		}
-		return report(path, "unassigned")
+		return nil
 	})
 	if err != nil {
 		return err

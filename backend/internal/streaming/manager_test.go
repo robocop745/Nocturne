@@ -2,6 +2,7 @@ package streaming
 
 import (
 	"io"
+	"nocturne/internal/cache"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,7 +47,7 @@ func TestRealHLS(t *testing.T) {
 	if at < 3.9 || at > 6.6 {
 		t.Fatalf("keyframe %v", at)
 	}
-	m := New(ctx, root, cache, true, 15*time.Second)
+	m := New(ctx, root, cache, true, 15*time.Second, nil)
 	defer m.Stop("A")
 	id, e := m.Start("A", s, "original", at)
 	if e != nil {
@@ -90,7 +91,7 @@ func TestRealHLS(t *testing.T) {
 }
 func TestReaper(t *testing.T) {
 	root, cache := t.TempDir(), t.TempDir()
-	m := New(t.Context(), root, cache, false, 120*time.Millisecond)
+	m := New(t.Context(), root, cache, false, 120*time.Millisecond, nil)
 	var wg sync.WaitGroup
 	for range 5 {
 		wg.Go(func() {
@@ -124,7 +125,7 @@ func TestTenBitFallback(t *testing.T) {
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatal(err, string(b))
 	}
-	m := New(t.Context(), root, cache, true, time.Minute)
+	m := New(t.Context(), root, cache, true, time.Minute, nil)
 	defer m.Stop("client")
 	id, err := m.Start("client", Source{ID: 2, Path: "/media/ten.mkv", Video: "ffv1"}, "original", 0)
 	if err != nil {
@@ -160,7 +161,7 @@ func TestHEVC(t *testing.T) {
 			}
 			s := Source{ID: 1, Path: "/media/input.mkv", Video: "hevc"}
 			ctx := t.Context()
-			m := New(ctx, root, t.TempDir(), false, time.Minute)
+			m := New(ctx, root, t.TempDir(), false, time.Minute, nil)
 			defer m.Stop("A")
 			job, e := m.Start("A", s, "original", 0.25)
 			if e != nil {
@@ -206,7 +207,7 @@ func TestOutputPolicy(t *testing.T) {
 		t.Fatal(e, string(out))
 	}
 	ctx := t.Context()
-	m := New(ctx, root, t.TempDir(), false, time.Minute)
+	m := New(ctx, root, t.TempDir(), false, time.Minute, nil)
 	defer m.Clear()
 	id, e := m.Start("a", s, "original", 0)
 	if e != nil {
@@ -227,5 +228,47 @@ func TestOutputPolicy(t *testing.T) {
 	m.StopOwner(4)
 	if len(m.Status()) != 0 {
 		t.Fatal("owner still streaming")
+	}
+}
+
+func TestCachePressureStopsHLSAndKeepsDirectPlay(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "transcode")
+	budget := &cache.Budget{Root: root, Max: 1024}
+	m := New(t.Context(), t.TempDir(), dir, false, time.Minute, budget)
+	// Simulate an encoder publishing a growing segment, without timing a real encode.
+	folder := filepath.Join(dir, "hls-1")
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	m.mu.Lock()
+	m.jobs["test"] = &job{dir: folder, last: time.Now(), cancel: func() { close(done) }, done: done}
+	m.mu.Unlock()
+	if err := os.WriteFile(filepath.Join(folder, "seg0.m4s"), make([]byte, 2048), 0600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(4 * time.Second):
+		t.Fatal("cache monitor did not stop HLS")
+	}
+	for deadline := time.Now().Add(time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(folder); os.IsNotExist(err) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("session not cleaned")
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "occupied"), make([]byte, 2048), 0600); err != nil {
+		t.Fatal(err)
+	}
+	src := Source{Video: "h264", Path: "/media/film.mp4"}
+	if _, err := m.Start("other", src, "720", 0); err != cache.ErrFull {
+		t.Fatal(err)
+	}
+	if _, err := m.Start("other", src, "original", 0); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -40,12 +41,19 @@ func TestWhisparr(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer pool.Exec("DELETE FROM sessions WHERE digest=$1", digest(session))
+	var incomplete, partialGenres atomic.Bool
 	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Api-Key") != "secret" {
 			w.WriteHeader(401)
 			return
 		}
 		m := `{"id":42,"movieFileId":21,"hasFile":true,"title":"Test","movieFile":{"path":"/data/movie.mp4"},"genres":["Blue"],"tags":[3],"studioForeignId":"a","credits":[{"performerForeignId":"b"}],"images":[{"coverType":"poster","url":"/cover"}]}`
+		if incomplete.Load() {
+			m = strings.Replace(m, `"genres":["Blue"],"tags":[3],`, `"tags":[],`, 1)
+		}
+		if partialGenres.Load() {
+			m = strings.Replace(m, `"Blue"`, `"Other"`, 1)
+		}
 		switch r.URL.Path {
 		case "/api/v3/system/status":
 			fmt.Fprint(w, `{"version":"3.0"}`)
@@ -69,10 +77,10 @@ func TestWhisparr(t *testing.T) {
 	}))
 	defer mock.Close()
 	v, _ := crypto.New(strings.Repeat("aa", 32))
-	worker := &whisparr.Worker{DB: pool, Root: root, Cache: imaging.Cache(t.TempDir()), Vault: v}
+	worker := &whisparr.Worker{DB: pool, Root: root, Cache: imaging.Cache{Dir: t.TempDir()}, Vault: v}
 	router := chi.NewRouter()
 	ctxVideo, stopVideo := context.WithCancel(t.Context())
-	s := &server{ctx: ctxVideo, db: pool, streams: streaming.New(ctxVideo, root, t.TempDir(), false, time.Minute), previews: trickplay.New(ctxVideo, pool, root, t.TempDir())}
+	s := &server{ctx: ctxVideo, db: pool, streams: streaming.New(ctxVideo, root, t.TempDir(), false, time.Minute, nil), previews: trickplay.New(ctxVideo, pool, root, t.TempDir(), nil)}
 	defer stopVideo()
 	worker.Preview = func(id int64) { s.previews.Queue(id, false) }
 	if endpoint := os.Getenv("TEST_MEILI_URL"); endpoint != "" {
@@ -362,6 +370,18 @@ func TestWhisparr(t *testing.T) {
 		pool.Exec("DELETE FROM user_tag_rules WHERE tag_id=$1 AND user_id=(SELECT user_id FROM sessions WHERE digest=$2)", denied, digest(session))
 	}
 	defer clearRule()
+	incomplete.Store(true)
+	call("POST", base+"/sync", body, 202)
+	wait()
+	incomplete.Store(false)
+	var upstream int
+	if err := pool.QueryRow("SELECT count(*) FROM scene_tags st JOIN tags t ON st.tag_id=t.id WHERE st.scene_id=$1 AND source IN ('stashdb','whisparr')", sid).Scan(&upstream); err != nil || upstream != 2 {
+		t.Fatal(upstream, err)
+	}
+	partialGenres.Store(true)
+	call("POST", base+"/sync", body, 202)
+	wait()
+	partialGenres.Store(false)
 	for _, path := range append(assets, hls.URL, direct.URL, detail.Trickplay, sprite, scene+"/playback") {
 		call("GET", path, "", 404)
 	}
@@ -492,6 +512,54 @@ func TestWhisparr(t *testing.T) {
 		}
 		previous = pics
 	}
+	rescan := func() string {
+		call("POST", base+"/sync", body, 202)
+		wait()
+		return call("GET", "/api/admin/issues", "", 200)
+	}
+	if e = os.Rename(root+"/PictURES", root+"/Gallery"); e != nil {
+		t.Fatal(e)
+	}
+	rescan()
+	checkSet := func(total int) {
+		var n int
+		if err := pool.QueryRow("SELECT count(*) FROM pictures p JOIN set_tags st USING(set_id) WHERE p.set_id=$1 AND st.tag_id=$2", originalSet.ID, tag).Scan(&n); err != nil || n != total {
+			t.Fatal("tagged set", n, err)
+		}
+	}
+	checkSet(4)
+	bad := root + "/Gallery/empty.jpg"
+	if e = os.WriteFile(bad, nil, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if !strings.Contains(rescan(), "ffprobe") {
+		t.Fatal("missing broken image report")
+	}
+	checkSet(4)
+	if e = os.Remove(bad); e != nil {
+		t.Fatal(e)
+	}
+	extraVideo := root + "/second.mkv"
+	if e = os.WriteFile(extraVideo, nil, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if !strings.Contains(rescan(), "ambiguous") {
+		t.Fatal("missing ambiguity report")
+	}
+	checkSet(0)
+	call("GET", previous[0].Original, "", 404)
+	if e = os.Remove(extraVideo); e != nil {
+		t.Fatal(e)
+	}
+	if strings.Contains(rescan(), "ambiguous") {
+		t.Fatal("stale ambiguity")
+	}
+	checkSet(4)
+	if e = os.Rename(root+"/Gallery", root+"/PictURES"); e != nil {
+		t.Fatal(e)
+	}
+	rescan()
+	checkSet(4)
 	for _, name := range []string{"/loose2.jpg", "/loose10.jpg"} {
 		if e = os.WriteFile(root+name, img, 0400); e != nil {
 			t.Fatal(e)

@@ -110,6 +110,7 @@ export class ApiError extends Error {
       403: tr('Zugriff verweigert.'),
       404: tr('Diese Ressource ist nicht verfügbar.'),
       429: tr('Zu viele Versuche. Bitte kurz warten.'),
+      507: tr('Zu wenig Cache-Speicher. Bitte die Administration kontaktieren.'),
       501: tr('Die Medien-API ist auf diesem Server noch nicht eingerichtet.'),
     };
     super(messages[status] ?? tr('Dienst momentan nicht erreichbar.'));

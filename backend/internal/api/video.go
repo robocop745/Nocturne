@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"nocturne/internal/cache"
 	"nocturne/internal/streaming"
 	"os"
 	"regexp"
@@ -126,6 +127,10 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 			return
 		}
 		id, e := s.streams.Start(client, src, quality, offset)
+		if e == cache.ErrFull {
+			w.WriteHeader(507)
+			return
+		}
 		if e == streaming.ErrLimit {
 			w.WriteHeader(429)
 			return
@@ -133,6 +138,9 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 		if e != nil {
 			w.WriteHeader(503)
 			return
+		}
+		if s.previews != nil {
+			s.previews.Queue(src.ID, false)
 		}
 		path := fmt.Sprintf("/api/media/video/%d/", src.ID)
 		if mode == "direct" {

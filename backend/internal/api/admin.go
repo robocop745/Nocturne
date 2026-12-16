@@ -61,7 +61,7 @@ func (s *server) adminRoutes(r chi.Router) {
 			s.maintenance = true
 			go func() {
 				defer func() { s.mu.Lock(); s.maintenance = false; s.mu.Unlock() }()
-				if e := s.repair(s.ctx, "/media", imaging.Cache("/appdata/cache/images")); e != nil {
+				if e := s.repair(s.ctx, "/media", imaging.Cache{Dir: "/appdata/cache/images", Budget: s.budget}); e != nil {
 					log.Print("preview maintenance failed")
 				}
 			}()
@@ -213,7 +213,7 @@ func (s *server) repair(ctx context.Context, root string, cache imaging.Cache) e
 			return e
 		}
 		if imageKey.MatchString(thumb) {
-			if f, err := os.OpenInRoot(string(cache), thumb); err == nil {
+			if f, err := os.OpenInRoot(cache.Dir, thumb); err == nil {
 				f.Close()
 				continue
 			}

@@ -1,4 +1,8 @@
 const english = {
+  'Zu wenig Cache-Speicher. Bitte die Administration kontaktieren.': 'Insufficient cache space. Contact the administrator.',
+  'Cache-Limit erreicht. Speicherplatz und Reserve prüfen.': 'Cache limit reached. Check disk space and reserve.',
+  'Mehrere Videos im Ordner. Fotos bitte manuell zuordnen.': 'Multiple videos in folder. Assign photos manually.',
+  'Foto-Set nicht eindeutig gefunden. Tags bleiben für die Szene wirksam.': 'Could not identify photo set. Tags still apply to this scene.',
   Unterordner: 'Subfolder',
   'Alle Bilder': 'All photos',
   Hauptordner: 'Root folder',

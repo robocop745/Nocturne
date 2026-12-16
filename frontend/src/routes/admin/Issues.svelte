@@ -15,6 +15,9 @@
   };
   const report = resource<{ issues: Issue[] }>(() => 'admin/issues');
   const reasons: Record<string, string> = {
+    cache_full: tr('Cache-Limit erreicht. Speicherplatz und Reserve prüfen.'),
+    ambiguous: tr('Mehrere Videos im Ordner. Fotos bitte manuell zuordnen.'),
+    retained: tr('Foto-Set nicht eindeutig gefunden. Tags bleiben für die Szene wirksam.'),
     timeout: tr('Zeitlimit erreicht'),
     unassigned: tr('Keine Zuordnung im Katalog'),
     read: tr('Datei oder Ordner nicht lesbar'),

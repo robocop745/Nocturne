@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	storage "nocturne/internal/cache"
 	"nocturne/internal/imaging"
 	"os"
 	"os/exec"
@@ -21,6 +22,7 @@ type Info struct {
 	Width, Height int
 	Video, Audio  string
 	Pictures      []Picture
+	Issues        []Failure
 }
 type Picture struct {
 	Directory, Path, Thumbnail string
@@ -138,6 +140,14 @@ func read(root *os.Root, path string) ([]os.DirEntry, error) {
 type Failure struct{ Path, Reason string }
 
 func (f Failure) Error() string { return f.Reason }
+func IsVideo(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".mp4", ".m4v", ".mkv", ".webm", ".ts", ".m2ts", ".mov", ".avi", ".wmv", ".flv", ".mpg", ".mpeg", ".ogv", ".mts", ".vob", ".mxf", ".asf", ".3gp", ".divx", ".m2v", ".rmvb":
+		return true
+	}
+	return false
+}
+
 func Scan(ctx context.Context, base, path string, cache imaging.Cache) (Info, error) {
 	root, e := os.OpenRoot(base)
 	if e != nil {
@@ -159,6 +169,13 @@ func Scan(ctx context.Context, base, path string, cache imaging.Cache) (Info, er
 	if e != nil {
 		return m, e
 	}
+	shared := false
+	for _, d := range dirs {
+		if d.Name() != filepath.Base(rel) && !d.IsDir() && IsVideo(d.Name()) {
+			shared = true
+			break
+		}
+	}
 	for _, d := range dirs {
 		if !d.IsDir() {
 			continue
@@ -169,17 +186,19 @@ func Scan(ctx context.Context, base, path string, cache imaging.Cache) (Info, er
 			continue
 		}
 		folder := filepath.Join(parent, d.Name())
-		var pictures []Picture
-		if e := scanFolder(ctx, root, folder, folder, cache, &pictures); e != nil {
+		if shared {
+			m.Issues = append(m.Issues, Failure{"/media/" + folder, "ambiguous"})
+			continue
+		}
+		if e := scanFolder(ctx, root, folder, folder, cache, &m); e != nil {
 			return m, e
 		}
-		m.Pictures = append(m.Pictures, pictures...)
 	}
 	return m, nil
 }
 
 // Keep one ordinal sequence per sidecar, sorting each path component naturally.
-func scanFolder(ctx context.Context, root *os.Root, sidecar, folder string, cache imaging.Cache, pictures *[]Picture) error {
+func scanFolder(ctx context.Context, root *os.Root, sidecar, folder string, cache imaging.Cache, m *Info) error {
 	entries, err := read(root, folder)
 	if err != nil {
 		return Failure{"/media/" + folder, "read"}
@@ -191,7 +210,7 @@ func scanFolder(ctx context.Context, root *os.Root, sidecar, folder string, cach
 		}
 		name := filepath.Join(folder, entry.Name())
 		if entry.IsDir() {
-			if err := scanFolder(ctx, root, sidecar, name, cache, pictures); err != nil {
+			if err := scanFolder(ctx, root, sidecar, name, cache, m); err != nil {
 				return err
 			}
 			continue
@@ -202,19 +221,34 @@ func scanFolder(ctx context.Context, root *os.Root, sidecar, folder string, cach
 		path := "/media/" + name
 		file, err := openRegular(root, path)
 		if err != nil {
-			return Failure{path, "read"}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			m.Issues = append(m.Issues, Failure{path, "read"})
+			continue
 		}
 		info, err := probe(ctx, file)
 		if err != nil {
 			file.Close()
-			return Failure{path, "ffprobe"}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			m.Issues = append(m.Issues, Failure{path, "ffprobe"})
+			continue
 		}
 		thumb, err := cache.Thumbnail(ctx, file, path)
 		file.Close()
 		if err != nil {
-			return Failure{path, "thumbnail"}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if errors.Is(err, storage.ErrFull) {
+				return Failure{path, "cache_full"}
+			}
+			m.Issues = append(m.Issues, Failure{path, "thumbnail"})
+			continue
 		}
-		*pictures = append(*pictures, Picture{Directory: "/media/" + sidecar, Path: path, Thumbnail: thumb, Width: info.Width, Height: info.Height, Order: len(*pictures)})
+		m.Pictures = append(m.Pictures, Picture{Directory: "/media/" + sidecar, Path: path, Thumbnail: thumb, Width: info.Width, Height: info.Height, Order: len(m.Pictures)})
 	}
 	return nil
 }

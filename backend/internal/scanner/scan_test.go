@@ -24,7 +24,7 @@ func TestScan(t *testing.T) {
 	if root == "" {
 		t.Skip("requires movie.mp4 with img_2.jpg and img_10.jpg")
 	}
-	m, e := Scan(t.Context(), root, "/media/movie.mp4", imaging.Cache(t.TempDir()))
+	m, e := Scan(t.Context(), root, "/media/movie.mp4", imaging.Cache{Dir: t.TempDir()})
 	if e != nil || len(m.Pictures) != 2 || m.FPS == 0 || m.Pictures[0].Path != "/media/PictURES/img_2.jpg" {
 		t.Fatal(m, e)
 	}
@@ -36,12 +36,12 @@ func TestInspectSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"/media/../secret.jpg", "/media/link.jpg", "/media2/secret.jpg", "/media/./file.jpg"} {
-		if _, _, e := Inspect(t.Context(), root, []string{path}, imaging.Cache(t.TempDir())); e == nil {
+		if _, _, e := Inspect(t.Context(), root, []string{path}, imaging.Cache{Dir: t.TempDir()}); e == nil {
 			t.Fatalf("accepted %s", path)
 		}
 	}
 	if base := os.Getenv("TEST_MEDIA"); base != "" {
-		info, video, e := Inspect(t.Context(), base, []string{"/media/PictURES/img_10.jpg", "/media/movie.mp4", "/media/PictURES/img_2.jpg"}, imaging.Cache(t.TempDir()))
+		info, video, e := Inspect(t.Context(), base, []string{"/media/PictURES/img_10.jpg", "/media/movie.mp4", "/media/PictURES/img_2.jpg"}, imaging.Cache{Dir: t.TempDir()})
 		if e != nil || video != "/media/movie.mp4" || len(info.Pictures) != 2 || info.Pictures[0].Path != "/media/PictURES/img_2.jpg" {
 			t.Fatal(video, info, e)
 		}

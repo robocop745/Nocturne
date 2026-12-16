@@ -17,3 +17,19 @@ func TestHardware(t *testing.T) {
 		}
 	}
 }
+
+func TestCacheLimits(t *testing.T) {
+	for k, v := range map[string]string{"DATABASE_URL": "postgres://localhost", "PUBLIC_ORIGIN": "https://localhost", "MEILI_URL": "http://localhost:7700", "CACHE_MAX_MIB": "100", "CACHE_MIN_FREE_MIB": "5"} {
+		t.Setenv(k, v)
+	}
+	c, err := Load()
+	if err != nil || c.CacheMax != 100<<20 || c.CacheReserve != 5<<20 {
+		t.Fatal(err, c.CacheMax, c.CacheReserve)
+	}
+	for _, bad := range []string{"-1", "0", "12GB", "99999999999999999999"} {
+		t.Setenv("CACHE_MAX_MIB", bad)
+		if _, err := Load(); err == nil {
+			t.Fatal("invalid limit accepted", bad)
+		}
+	}
+}

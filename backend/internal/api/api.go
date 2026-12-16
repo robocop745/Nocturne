@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/netip"
 	"nocturne/internal/auth"
+	"nocturne/internal/cache"
 	"nocturne/internal/config"
 	"nocturne/internal/crypto"
 	"nocturne/internal/search"
@@ -25,6 +26,7 @@ import (
 )
 
 type server struct {
+	budget                    *cache.Budget
 	trusted                   []netip.Prefix
 	vault                     *crypto.Vault
 	requireAll, requireAdmins bool
@@ -56,8 +58,9 @@ func New(ctx context.Context, db *sql.DB, c config.Config) http.Handler {
 	go s.index.Run(ctx)
 	gpu := streaming.Probe(ctx, c.Hardware)
 	log.Printf("transcoder mode=%s NVENC available=%t", c.Hardware, gpu)
-	s.streams = streaming.New(ctx, "/media", "/appdata/cache/transcode", gpu, 3*time.Minute)
-	s.previews = trickplay.New(ctx, db, "/media", "/appdata/cache/trickplay")
+	s.budget = &cache.Budget{Root: "/appdata/cache", Max: c.CacheMax, Reserve: c.CacheReserve}
+	s.streams = streaming.New(ctx, "/media", "/appdata/cache/transcode", gpu, 3*time.Minute, s.budget)
+	s.previews = trickplay.New(ctx, db, "/media", "/appdata/cache/trickplay", s.budget)
 	r := chi.NewRouter()
 	origin := c.Origin
 	r.Use(func(next http.Handler) http.Handler {

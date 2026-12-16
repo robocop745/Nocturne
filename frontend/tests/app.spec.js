@@ -173,6 +173,7 @@ test('actual slider position is used when restarting a transcode', async ({
   await page.goto('/scenes/3');
   await expect(page.getByLabel('Zeitposition')).toBeEnabled();
   await page.getByLabel('Qualität').selectOption('480');
+  await page.locator('.surface').click();
   await expect(page.getByText('NVENC')).toBeVisible();
   const slider = page.getByLabel('Zeitposition');
   await expect(slider).toBeEnabled();
@@ -516,4 +517,21 @@ test('nested photo filters keep lightbox navigation and downloads in the selecte
   await expect(grid).toHaveCount(1);
   await folder.selectOption({ index: 0 });
   await expect(grid).toHaveCount(4);
+});
+
+test('gallery and quality selection stay idle until play', async ({ page }) => {
+  const starts = [];
+  page.on('request', r => {
+    if (r.url().includes('/playback?')) starts.push(r.url());
+  });
+  await page.goto('/scenes/3?set=6');
+  await page.getByLabel('Bild 1 öffnen').click();
+  await page.keyboard.press('Escape');
+  await page.getByLabel('Qualität').selectOption('720');
+  await expect(page.locator('.bigplay')).toBeVisible();
+  expect(starts).toHaveLength(0);
+  await page.locator('.surface').click();
+  await expect(page.getByText('NVENC')).toBeVisible();
+  expect(starts).toHaveLength(1);
+  expect(starts[0]).toContain('quality=720');
 });

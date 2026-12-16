@@ -47,6 +47,8 @@ Unter **Docker → Add Container** jeden Dienst im Netzwerk `Custom: nocturne` a
 5. Vorlage **nocturne-frontend** mit IP 172.30.96.3 wählen und ORIGIN identisch zu PUBLIC_ORIGIN setzen. TLS-Proxy an das Netzwerk anschließen und intern an `http://nocturne-frontend:3000` weiterleiten. In diesem Fall das Host-Port-Mapping entfernen. Bei einem externen Proxy den Host-Port nur für den Proxy erreichbar machen. Host, Origin, Cookies und Range erhalten. Kein Proxy-Caching für /api. Die Weboberfläche über die konfigurierte HTTPS-Adresse öffnen.
 6. Als Admin anmelden. ADMIN_PASSWORD aus der Backend-Vorlage entfernen und Container neu erstellen. In Profil die 2FA einrichten und Wiederherstellungscodes getrennt sichern. REQUIRE_2FA_FOR_ADMINS oder REQUIRE_2FA_ALL bei Bedarf auf true setzen. Serverzeit per NTP synchronisieren.
 
+Für den Cache gelten standardmäßig 51200 MiB Gesamtbudget (`CACHE_MAX_MIB`) und 2048 MiB freie Reserve (`CACHE_MIN_FREE_MIB`). Bei einem gepoolten Share kann der gemeldete freie Speicher von der Kapazität des einzelnen Datenträgers abweichen. Für verlässliche Grenzen einen eigenen Pool oder ein Volume mit Dateisystemquota verwenden. Bei Erreichen der Grenzwerte enden alle HLS-Sitzungen.
+
 ## 4. Whisparr v3 Eros verbinden
 
 1. In Administration → Whisparr die Instanz-URL mit intern erreichbarem Namen und den API-Key eintragen. Bei getrennten Netzen die tatsächlich erreichbare Adresse verwenden.

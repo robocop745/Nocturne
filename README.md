@@ -142,3 +142,18 @@ npm test
 ```
 
 Die Browsertests benötigen FFmpeg. Mit `CHROMIUM_PATH=/usr/bin/chromium npm test` kann ein installiertes Chromium den Download ersetzen.
+
+## Sicherer Betrieb ab Phase 7
+
+Nach dem Update einmal die Bibliothek vollständig scannen und **Administration → Meldungen** prüfen, bevor weitere Konten Zugriff erhalten. Pro Video mit automatischen Fotos empfiehlt sich ein eigener Ordner. Bei mehreren Videos im selben Verzeichnis überspringt Nocturne die gemeinsamen Fotoordner. Defekte Einzelbilder werden gemeldet, die übrigen Bilder und das Video importiert.
+
+Bei einer eindeutigen Umbenennung mit unveränderter relativer Dateiliste bleibt die Set-ID erhalten. Unklare getaggte Sets bleiben leer gespeichert und ihre Tags gelten weiter für die Szene. Fehlende oder leere Whisparr-Taglisten löschen keine bisherigen Zuordnungen. Tags mit aktiver Sperrregel bleiben auch bei verkürzten Antworten erhalten.
+
+Die Detailseite und die Galerie starten keine Videokonvertierung. Erst Abspielen oder Fortsetzen fordert den Stream an. Für Compose und Unraid gelten folgende Backend-Optionen.
+
+| Variable | Standard | Bedeutung |
+|---|---:|---|
+| `CACHE_MAX_MIB` | 51200 | Gemeinsames Budget für HLS, Bilder und Trickplay in MiB |
+| `CACHE_MIN_FREE_MIB` | 2048 | Mindestreserve auf dem Cache-Dateisystem in MiB |
+
+Bei Erreichen einer Grenze stoppt Nocturne alle HLS-Sitzungen und räumt deren Segmente auf. Direct Play funktioniert weiter. Bei HTTP 507 Platz schaffen oder Budget prüfen. Vorhandene Vorschaubilder bleiben erhalten. Die sekündliche HLS-Prüfung erlaubt kurzfristige Überschreitungen durch FFmpeg und temporäre Dateien. Für eine harte Grenze eine Dateisystemquota verwenden. Nach externer Cache-Bereinigung das Backend neu starten.

@@ -99,7 +99,7 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 	key := signingKey(rand.Text())
 	var images string
 	if worker != nil {
-		images = string(worker.Cache)
+		images = worker.Cache.Dir
 	}
 	s.catalogRoutes(router, key, images)
 	s.mixRoutes(router)
@@ -177,7 +177,6 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 		}
 		data["sets"] = sets
 		if s.previews != nil && data["photo_only"] != true {
-			s.previews.Queue(id, false)
 			data["trickplay"] = key.sign(r, fmt.Sprintf("/api/media/video/%d/preview.vtt", id), time.Hour)
 		}
 		respond(w, 200, data)
@@ -192,7 +191,7 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 			w.WriteHeader(403)
 			return
 		}
-		root := string(worker.Cache)
+		root := worker.Cache.Dir
 		kind := chi.URLParam(r, "kind")
 		var query string
 		switch kind {

@@ -11,6 +11,7 @@ import (
 )
 
 type Config struct {
+	CacheMax, CacheReserve                                int64
 	Trusted                                               []netip.Prefix
 	RequireAll, RequireAdmins                             bool
 	Hardware                                              string
@@ -21,6 +22,23 @@ type Config struct {
 
 func Load() (Config, error) {
 	c := Config{SearchKey: os.Getenv("MEILI_API_KEY"), DSN: os.Getenv("DATABASE_URL"), Search: strings.TrimRight(os.Getenv("MEILI_URL"), "/"), Origin: os.Getenv("PUBLIC_ORIGIN"), Admin: os.Getenv("ADMIN_USER"), Password: os.Getenv("ADMIN_PASSWORD"), Addr: os.Getenv("LISTEN_ADDR")}
+	for name, option := range map[string]struct {
+		value      *int64
+		defaultMiB int64
+	}{
+		"CACHE_MAX_MIB":      {&c.CacheMax, 51200},
+		"CACHE_MIN_FREE_MIB": {&c.CacheReserve, 2048},
+	} {
+		n := option.defaultMiB
+		if raw := os.Getenv(name); raw != "" {
+			v, err := strconv.ParseInt(raw, 10, 40)
+			if err != nil || v <= 0 {
+				return c, errors.New("invalid " + name)
+			}
+			n = v
+		}
+		*option.value = n << 20
+	}
 	c.Hardware = os.Getenv("TRANSCODER_HWACCEL")
 	switch c.Hardware {
 	case "":

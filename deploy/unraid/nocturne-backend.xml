@@ -27,6 +27,8 @@
   <Config Name="TRUSTED_PROXIES" Target="TRUSTED_PROXIES" Default="172.30.96.3/32" Mode="" Description="Frontend und ggf. Reverse Proxy als CIDRs" Type="Variable" Display="always" Required="true" Mask="false">172.30.96.3/32</Config>
   <Config Name="REQUIRE_2FA_FOR_ADMINS" Target="REQUIRE_2FA_FOR_ADMINS" Default="false" Mode="" Description="" Type="Variable" Display="always" Required="true" Mask="false">false</Config>
   <Config Name="REQUIRE_2FA_ALL" Target="REQUIRE_2FA_ALL" Default="false" Mode="" Description="" Type="Variable" Display="always" Required="true" Mask="false">false</Config>
+  <Config Name="CACHE_MAX_MIB" Target="CACHE_MAX_MIB" Default="51200" Mode="" Description="Gemeinsames Cache-Budget in MiB" Type="Variable" Display="always" Required="true" Mask="false">51200</Config>
+  <Config Name="CACHE_MIN_FREE_MIB" Target="CACHE_MIN_FREE_MIB" Default="2048" Mode="" Description="Freier Speicher auf dem Cache-Volume in MiB" Type="Variable" Display="always" Required="true" Mask="false">2048</Config>
   <Config Name="TRANSCODER_HWACCEL" Target="TRANSCODER_HWACCEL" Default="cpu" Mode="" Description="auto, nvenc oder cpu" Type="Variable" Display="always" Required="true" Mask="false">cpu</Config>
   <Config Name="NVIDIA_VISIBLE_DEVICES" Target="NVIDIA_VISIBLE_DEVICES" Default="void" Mode="" Description="GPU-UUID mit NVIDIA Runtime" Type="Variable" Display="always" Required="true" Mask="false">void</Config>
   <Config Name="NVIDIA_DRIVER_CAPABILITIES" Target="NVIDIA_DRIVER_CAPABILITIES" Default="compute,video,utility" Mode="" Description="" Type="Variable" Display="always" Required="true" Mask="false">compute,video,utility</Config>

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"nocturne/internal/cache"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +14,10 @@ import (
 	"time"
 )
 
-type Cache string
+type Cache struct {
+	Dir    string
+	Budget *cache.Budget
+}
 
 // Only pass a read-only descriptor to the decoder. No network protocols or playlists.
 func (c Cache) Convert(ctx context.Context, f *os.File, width int) (string, error) {
@@ -28,7 +32,10 @@ func (c Cache) Thumbnail(ctx context.Context, f *os.File, path string) (string, 
 func (c Cache) convert(ctx context.Context, f *os.File, width int, path string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	dir := string(c)
+	if err := c.Budget.Check(false); err != nil {
+		return "", err
+	}
+	dir := c.Dir
 	if err := os.MkdirAll(dir, 0750); err != nil {
 		return "", err
 	}
@@ -56,7 +63,7 @@ func (c Cache) convert(ctx context.Context, f *os.File, width int, path string) 
 		return "", errors.New("empty webp")
 	}
 	name := fmt.Sprintf("%x.webp", h.Sum(nil))
-	return name, os.Rename(out.Name(), filepath.Join(dir, name))
+	return name, c.Budget.Publish(out.Name(), filepath.Join(dir, name))
 }
 func (c Cache) Download(ctx context.Context, r io.Reader, width int) (string, error) {
 	f, e := os.CreateTemp("", "nocturne-cover")

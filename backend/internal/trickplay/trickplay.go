@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"nocturne/internal/cache"
 	"nocturne/internal/streaming"
 	"os"
 	"os/exec"
@@ -17,6 +18,7 @@ import (
 )
 
 type Worker struct {
+	budget      *cache.Budget
 	db          *sql.DB
 	root, cache string
 	mu          sync.Mutex
@@ -24,8 +26,8 @@ type Worker struct {
 	wake        chan struct{}
 }
 
-func New(ctx context.Context, db *sql.DB, root, cache string) *Worker {
-	w := &Worker{db: db, root: root, cache: cache, pending: map[int64]bool{}, wake: make(chan struct{}, 1)}
+func New(ctx context.Context, db *sql.DB, root, cacheDir string, budget *cache.Budget) *Worker {
+	w := &Worker{db: db, root: root, cache: cacheDir, budget: budget, pending: map[int64]bool{}, wake: make(chan struct{}, 1)}
 	go w.run(ctx)
 	return w
 }
@@ -140,6 +142,9 @@ func (w *Worker) Generate(ctx context.Context, id int64, path string, duration f
 	if !force && w.complete(key) {
 		return nil
 	}
+	if e = w.budget.Check(false); e != nil {
+		return e
+	}
 	if e = os.MkdirAll(w.cache, 0700); e != nil {
 		return e
 	}
@@ -173,7 +178,7 @@ func (w *Worker) Generate(ctx context.Context, id int64, path string, duration f
 		return e
 	}
 	for _, ext := range []string{".webp", ".vtt"} {
-		if e = os.Rename(filepath.Join(tmp, "sheet"+ext), target+ext); e != nil {
+		if e = w.budget.Publish(filepath.Join(tmp, "sheet"+ext), target+ext); e != nil {
 			return e
 		}
 	}

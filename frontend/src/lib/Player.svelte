@@ -40,7 +40,7 @@
   let current = $state(0),
     duration = $state(0),
     muted = $state(false),
-    loading = $state(true),
+    loading = $state(false),
     failure = $state(''),
     saveError = $state('');
   let preview = $state<number | null>(null),
@@ -85,6 +85,10 @@
   }
   export function toggle() {
     if (loading) return;
+    if (!request) {
+      void load(current, true);
+      return;
+    }
     if (!video.paused) {
       video.pause();
       return;
@@ -313,7 +317,7 @@
   onMount(() => {
     client = crypto.getRandomValues(new Uint32Array(4)).join('-');
     duration = scene.duration_seconds || 0;
-    void load(position(start), start > 0);
+    if (start > 0) void load(position(start), true);
     const controller = new AbortController();
     let retry: ReturnType<typeof setTimeout>;
     async function fetchPreview(url: string, attempts = 0) {
@@ -529,7 +533,7 @@
         value={quality}
         onchange={(e) => {
           quality = e.currentTarget.value;
-          load(current, playing);
+          if (request) void load(current, playing);
         }}
       >
         <option value="original">

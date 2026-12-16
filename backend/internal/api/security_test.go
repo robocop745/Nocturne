@@ -205,7 +205,7 @@ func TestSecurity(t *testing.T) {
 	call("auth/me", nil, 401)
 
 	if os.Getenv("TEST_LIVE_PLAYER") == "1" {
-		s.streams = streaming.New(t.Context(), t.TempDir(), t.TempDir(), false, time.Minute)
+		s.streams = streaming.New(t.Context(), t.TempDir(), t.TempDir(), false, time.Minute, nil)
 		router.Get("/api/health", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, obj{"postgres": true}) })
 		s.importRoutes(router, &whisparr.Worker{DB: pool, Vault: vault})
 		admin, target := rand.Text(), rand.Text()

@@ -251,9 +251,7 @@ func (w *Worker) run(ctx context.Context, instance, id, file int64, event string
 			return ctx.Err()
 		}
 		err := w.importMovie(ctx, i, m, refs)
-		if err == nil {
-			w.resolve(ctx, instance, m.ID)
-		} else {
+		if err != nil {
 			reason := scanner.Failure{Path: m.MovieFile.Path, Reason: "metadata"}
 			errors.As(err, &reason)
 			label := event
@@ -390,7 +388,18 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs) e
 		pid := key(`INSERT INTO performers(name,external_ref,stash_id,aliases,gender,image) VALUES($1,$2,$3,$4,$5,NULLIF($6,'')) ON CONFLICT(external_ref) DO UPDATE SET name=excluded.name,aliases=excluded.aliases,gender=excluded.gender,image=coalesce(excluded.image,performers.image),stash_id=excluded.stash_id RETURNING id`, p.display, p.ref, stash(p.StashID), string(aliases), p.Gender, p.photo)
 		exec("INSERT INTO scene_performers VALUES($1,$2) ON CONFLICT DO NOTHING", sid, pid)
 	}
-	exec("DELETE FROM scene_tags st USING tags t WHERE st.scene_id=$1 AND t.id=st.tag_id AND t.source IN ('stashdb','whisparr')", sid)
+	// A missing list is not proof of removal. Never silently drop a deny rule
+	// when an upstream response contains only a subset of the previous tags.
+	genresOK, tagsOK := len(m.Genres) > 0, len(m.Tags) > 0
+	for _, name := range m.Genres {
+		genresOK = genresOK && strings.TrimSpace(name) != ""
+	}
+	for _, id := range m.Tags {
+		tagsOK = tagsOK && strings.TrimSpace(r.tags[id]) != ""
+	}
+	exec(`DELETE FROM scene_tags st USING tags t WHERE st.scene_id=$1 AND t.id=st.tag_id
+ AND ((t.source='stashdb' AND $2) OR (t.source='whisparr' AND $3))
+ AND NOT EXISTS(SELECT FROM user_tag_rules WHERE tag_id=t.id AND policy='deny')`, sid, genresOK, tagsOK)
 	link := func(source, name, external string, instance any) {
 		tid := key(`INSERT INTO tags(source,name,external_id,instance_id) VALUES($1,$2,$3,$4) ON CONFLICT(source,instance_id,external_id) WHERE external_id IS NOT NULL DO UPDATE SET name=excluded.name RETURNING id`, source, name, external, instance)
 		exec("INSERT INTO scene_tags VALUES($1,$2) ON CONFLICT DO NOTHING", sid, tid)
@@ -401,8 +410,20 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs) e
 		}
 	}
 	for _, id := range m.Tags {
-		if name := r.tags[id]; name != "" {
+		if name := strings.TrimSpace(r.tags[id]); name != "" {
 			link("whisparr", name, fmt.Sprint(id), i.ID)
+		}
+	}
+	// Reuse a single renamed sidecar only when its relative file list matches.
+	dirs := map[string][]string{}
+	for _, p := range info.Pictures {
+		dirs[p.Directory] = append(dirs[p.Directory], strings.TrimPrefix(p.Path, p.Directory+"/"))
+	}
+	if len(dirs) == 1 {
+		for dir, names := range dirs {
+			exec(`UPDATE picture_sets ps SET directory=$2 WHERE scene_id=$1 AND NOT manual AND directory<>$2
+ AND (SELECT count(*) FROM picture_sets WHERE scene_id=$1 AND NOT manual)=1
+ AND (SELECT array_agg(substr(path,length(ps.directory)+2) ORDER BY ordinal,id) FROM pictures WHERE set_id=ps.id)=$3::text[]`, sid, dir, names)
 		}
 	}
 	sets := map[string]int64{}
@@ -420,8 +441,16 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs) e
 	}
 	list, _ := json.Marshal(paths)
 	exec("DELETE FROM pictures p USING picture_sets s WHERE s.scene_id=$1 AND s.id=p.set_id AND NOT s.manual AND p.path NOT IN (SELECT jsonb_array_elements_text($2::jsonb))", sid, string(list))
-	exec("DELETE FROM picture_sets s WHERE scene_id=$1 AND NOT EXISTS(SELECT FROM pictures WHERE set_id=s.id)", sid)
+	exec("DELETE FROM picture_sets s WHERE scene_id=$1 AND NOT manual AND NOT EXISTS(SELECT FROM set_tags WHERE set_id=s.id) AND NOT EXISTS(SELECT FROM pictures WHERE set_id=s.id)", sid)
 	exec(`UPDATE scenes SET (picture_count,has_pictures)=(SELECT count(*),count(*)>0 FROM pictures p JOIN picture_sets ps ON ps.id=p.set_id WHERE ps.scene_id=$1) WHERE id=$1`, sid)
+	// Replace previous import diagnostics atomically with the new snapshot.
+	exec("DELETE FROM media_issues WHERE instance_id=$1 AND movie_id=$2", i.ID, m.ID)
+	exec(`INSERT INTO media_issues(instance_id,movie_id,event,path,reason)
+ SELECT $1,$2,'Sidecar',directory,'retained' FROM picture_sets ps WHERE scene_id=$3 AND NOT manual
+ AND NOT EXISTS(SELECT FROM pictures WHERE set_id=ps.id)`, i.ID, m.ID, sid)
+	for _, issue := range info.Issues {
+		exec(`INSERT INTO media_issues(instance_id,movie_id,event,path,reason) VALUES($1,$2,'Photo',$3,$4) ON CONFLICT DO NOTHING`, i.ID, m.ID, displayPath(issue.Path), issue.Reason)
+	}
 	if failure != nil || tx.Commit() != nil {
 		return errors.New("database upsert failed")
 	}
