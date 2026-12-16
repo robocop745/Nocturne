@@ -2,9 +2,9 @@ import { env } from '$env/dynamic/private';
 import { error, type RequestHandler } from '@sveltejs/kit';
 
 const read =
-  /^(labels|admin\/inventory|mixes|tags|admin\/search\/status|admin\/(?:users|issues|system)|admin\/whisparr(?:\/status)?|health|auth\/(?:me|sessions)|home|search|suggest|photos|(?:studios|performers)(?:\/\d+)?|scenes\/\d+(?:\/playback)?|media\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*(?:\.[a-zA-Z0-9]+)?)$/;
+  /^(labels|admin\/library|admin\/inventory|mixes|tags|admin\/search\/status|admin\/(?:users|issues|system)|admin\/whisparr(?:\/status)?|health|auth\/(?:me|sessions)|home|search|suggest|photos|(?:studios|performers)(?:\/\d+)?|scenes\/\d+(?:\/playback)?|media\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*(?:\.[a-zA-Z0-9]+)?)$/;
 const write =
-  /^(labels|admin\/(?:inventory|curate)|mixes(?:\/delete)?|admin\/(?:trickplay|users|previews|cache)|admin\/search\/reindex|webhooks\/whisparr|admin\/whisparr(?:\/(?:test|sync|scan|rotate))?|auth\/(?:login|logout|setup|activate|revoke|language)|scenes\/\d+\/(?:interaction|tags|stop))$/;
+  /^(labels|admin\/library|admin\/(?:inventory|curate)|mixes(?:\/delete)?|admin\/(?:trickplay|users|previews|cache)|admin\/search\/reindex|webhooks\/whisparr|admin\/whisparr(?:\/(?:test|sync|scan|rotate))?|auth\/(?:login|logout|setup|activate|revoke|language)|scenes\/\d+\/(?:interaction|tags|stop))$/;
 
 const proxy: RequestHandler = async ({
   request,

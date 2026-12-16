@@ -99,12 +99,22 @@ const routes = {
   'scenes/3/interaction': {},
   'scenes/3/tags': { id: 7, name: 'Privat', source: 'custom' },
 };
+let libraryPath = '/media';
 createServer(async (req, res) => {
   const { pathname, searchParams: p } = new URL(req.url, 'http://localhost');
   const path = pathname.slice(5);
   function send(data, type = 'application/json') {
     res.setHeader('content-type', type);
     res.end(type === 'application/json' ? JSON.stringify(data) : data);
+  }
+  if (path === 'admin/library') {
+    if (req.method === 'GET') return send({ path: libraryPath });
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const value = JSON.parse(body).path;
+    if (!value.startsWith('/media/')) return res.writeHead(422).end();
+    libraryPath = value;
+    return res.writeHead(204).end();
   }
   if (path === 'webhooks/whisparr' && req.method === 'POST') {
     res.writeHead(503, { 'Retry-After': '10' }).end();

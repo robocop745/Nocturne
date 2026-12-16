@@ -40,6 +40,14 @@ func (w *Worker) inventory(ctx context.Context) error {
 		return err
 	}
 	defer root.Close()
+	library, err := w.LibraryPath(ctx)
+	if err != nil {
+		return err
+	}
+	start, err := libraryDir(root, library)
+	if err != nil {
+		return err
+	}
 	rows, err := w.DB.QueryContext(ctx, "SELECT path FROM scenes UNION ALL SELECT path FROM pictures")
 	if err != nil {
 		return err
@@ -51,7 +59,9 @@ func (w *Worker) inventory(ctx context.Context) error {
 		if err := rows.Scan(&path); err != nil {
 			return err
 		}
-		known[path] = true
+		if strings.HasPrefix(path, library+"/") {
+			known[path] = true
+		}
 	}
 	if err = rows.Err(); err != nil {
 		return err
@@ -84,7 +94,7 @@ func (w *Worker) inventory(ctx context.Context) error {
 		}
 		return nil
 	}
-	err = fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, walkErr error) error {
+	err = fs.WalkDir(root.FS(), start, func(name string, d fs.DirEntry, walkErr error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -92,13 +102,18 @@ func (w *Worker) inventory(ctx context.Context) error {
 		if walkErr != nil {
 			return report(path, "read")
 		}
-		if known[path] && !d.Type().IsRegular() {
-			delete(known, path)
-			return report(path, "read")
-		}
 		if known[path] {
 			delete(known, path)
-			return nil
+			if d.Type().IsRegular() {
+				return nil
+			}
+			// Whisparr can import relative video links that resolve inside /media.
+			if d.Type()&fs.ModeSymlink != 0 && scanner.IsVideo(path) {
+				if target, err := root.Stat(name); err == nil && target.Mode().IsRegular() {
+					return nil
+				}
+			}
+			return report(path, "read")
 		}
 		if !d.Type().IsRegular() {
 			return nil

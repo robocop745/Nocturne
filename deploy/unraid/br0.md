@@ -122,10 +122,25 @@ Wähle anschließend [nocturne-frontend](br0/nocturne-frontend.xml). Trage die f
    Erwartet werden viermal `healthy`, die konfigurierten Benutzerrechte, `/media false` und `/appdata/cache true`.
 2. Öffne von einem LAN-Client die Browseradresse aus Schritt 5 mit dem Zusatz `/api/health`. Bei HTTP 200 müssen `postgres` und `meilisearch` beide `true` sein. Je nach Unraid-Netzwerkeinstellung kann der Host selbst seine `br0`-Container nicht direkt erreichen.
 3. Melde dich auf der Startseite an. Sichere das Passwort und leere anschließend `ADMIN_PASSWORD` über **Edit → Apply** im Backend. Ein vorhandenes Konto behält sein Passwort. Richte im Profil 2FA ein und sichere die Wiederherstellungscodes.
-4. Trage unter **Administration → Whisparr** die vom Backend erreichbare Whisparr-Adresse und den API-Key ein. Ordne zum Beispiel `/data/media` in Whisparr dem Mount `/media` in Nocturne zu. Teste die Verbindung und speichere die Instanz.
+4. Prüfe vor dem ersten Import den **Bibliothekspfad** unter **Administration → System** (siehe unten). Trage unter **Administration → Whisparr** die vom Backend erreichbare Whisparr-Adresse und den API-Key ein. Ordne zum Beispiel `/data/media` in Whisparr dem Mount `/media` in Nocturne zu. Teste die Verbindung und speichere die Instanz.
 5. Richte in Whisparr den [Webhook](README.md#4-whisparr-v3-eros-verbinden) mit der erreichbaren Frontend-Adresse und dem Header `X-Webhook-Token` ein. Starte **Administration → System → Bibliothek scannen** und prüfe eine Szene mit Bildern.
 
 Für die erste Wiedergabe ist `TRANSCODER_HWACCEL=cpu` voreingestellt. Optional kannst du später [NVIDIA und die Cache-Grenzen](README.md#3-backend-frontend-und-tls) konfigurieren. Behalte dabei deine Netzwerk- und Origin-Werte aus dieser Anleitung bei.
+
+### Bibliothek und Quellen trennen
+
+Wenn deine Bibliothek relative Video-Symlinks enthält, binde den kleinsten gemeinsamen Ordner von Bibliothek und Originalen schreibgeschützt ein. Prüfe mit `readlink` den gespeicherten Linktext. Im Beispiel verweist `Filme/A/video.mp4` auf `../../Quellen/A/original.mp4`.
+
+| Ort | Einstellung im Beispiel |
+|---|---|
+| Unraid → Backend → Medien | `/mnt/user/Videos` → `/media` (Read Only) |
+| Administration → System → Bibliothekspfad | `/media/Filme` |
+| Administration → Whisparr → Pfadzuordnungen | `/data/Filme` → `/media/Filme` |
+| Originale im Container | `/media/Quellen` |
+
+Speichere den Pfad vor dem Scan. Der lokale Scan durchläuft nur `/media/Filme`. Whisparr kann das verlinkte Video dort importieren, sofern das Ziel innerhalb von `/media` bleibt und lesbar ist. Lege echte Bilder in `Filme/A/Pictures` neben dem Link ab. Absolute Symlinks, verlinkte Bilder und verlinkte Fotoordner werden nicht unterstützt. Der gewählte Bibliotheksordner selbst darf keinen Symlink im Pfad enthalten.
+
+Die Einstellung gilt für alle Instanzen. Sie begrenzt zukünftige Scans und Importe. Bereits katalogisierte Medien bleiben sichtbar. Eine neue Pfadgrenze ersetzt keine Zugriffsregeln. Nach dem Update müssen Backend und Frontend mit den neuen Images laufen. Das Backend führt die Datenbankmigration beim Start automatisch aus.
 
 ## 8. Fehler finden und Updates einspielen
 

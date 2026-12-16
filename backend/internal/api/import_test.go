@@ -63,6 +63,8 @@ func TestWhisparr(t *testing.T) {
 			fmt.Fprint(w, "["+m+",{\"id\":66,\"hasFile\":false}]")
 		case "/api/v3/movie/42":
 			fmt.Fprint(w, m)
+		case "/api/v3/movie/88":
+			fmt.Fprint(w, `{"id":88,"title":"Link","hasFile":true,"movieFile":{"path":"/data/Library/link.mp4"}}`)
 		case "/api/v3/movie/77":
 			fmt.Fprint(w, `{"id":77,"hasFile":true,"movieFile":{"path":"/data/unknown.mkv"}}`)
 		case "/api/v3/tag":
@@ -153,6 +155,51 @@ func TestWhisparr(t *testing.T) {
 	call("POST", hook, `{"eventType":"Test"}`, 204)
 	call("PUT", base, body, 200)
 	call("POST", base+"/test", body, 204)
+	const library = "/api/admin/library"
+	defer pool.Exec("UPDATE library_settings SET path='/media'")
+	if err := os.Symlink("PictURES", root+"/alias"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", "/media2", "/media/../media", "/media/movie.mp4", "/media/alias", "/media/missing"} {
+		call("POST", library, fmt.Sprintf(`{"path":%q}`, bad), 422)
+	}
+	call("POST", library, `{"path":"/media/PictURES/"}`, 204)
+	if !strings.Contains(call("GET", library, "", 200), `"/media/PictURES"`) {
+		t.Fatal("path not persisted")
+	}
+	call("POST", base+"/sync", body, 202)
+	wait()
+	if worker.Status().Processed != 0 {
+		t.Fatal("out-of-scope movie imported")
+	}
+	paths := call("GET", "/api/admin/inventory", "", 200)
+	if !strings.Contains(paths, "img_2.jpg") || strings.Contains(paths, "movie.mp4") {
+		t.Fatal(paths)
+	}
+	// The link is in the library, its original is only a playback source.
+	if err := os.Mkdir(root+"/Library", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../movie.mp4", root+"/Library/link.mp4"); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", library, `{"path":"/media/Library"}`, 204)
+	if strings.Contains(call("GET", "/api/admin/inventory", "", 200), "img_2.jpg") {
+		t.Fatal("stale open files")
+	}
+	call("POST", hook, `{"eventType":"Download","movie":{"id":88}}`, 202)
+	wait()
+	if worker.Status().Processed != 1 {
+		t.Fatal(worker.Status())
+	}
+	call("POST", "/api/admin/inventory", "{}", 202)
+	wait()
+	if issues := call("GET", "/api/admin/issues", "", 200); strings.Contains(issues, "link.mp4") || strings.Contains(issues, "movie.mp4") {
+		t.Fatal(issues)
+	}
+	call("POST", hook, `{"eventType":"MovieFileDelete","movie":{"id":88},"movieFile":{"id":0}}`, 202)
+	wait()
+	call("POST", library, `{"path":"/media"}`, 204)
 	call("POST", base+"/sync", body, 202)
 	wait()
 	if worker.Status().Processed != 1 {
@@ -181,6 +228,7 @@ func TestWhisparr(t *testing.T) {
 		t.Fatal("scan not accepted")
 	}
 	call("POST", base+"/scan", "{}", 409)
+	call("POST", library, `{"path":"/media/PictURES"}`, 409)
 	for deadline := time.Now().Add(20 * time.Second); worker.Status().Running && time.Now().Before(deadline); {
 		time.Sleep(20 * time.Millisecond)
 	}

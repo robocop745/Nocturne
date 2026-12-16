@@ -18,6 +18,12 @@ Unter **Bibliothek → Metadaten prüfen** findest du Szenen ohne Performer, ohn
 
 Auf dem Smartphone kannst du die Schnellfilter seitlich verschieben. Unter dem Player liegen **Abspielen** bzw. **Fortsetzen** und bei vorhandenen Fotos der direkte Galerie-Sprung mit Bilderanzahl.
 
+## Bibliothekspfad und Whisparr
+
+Unter **Administration → System → Bibliothekspfad** wählst du einen vorhandenen Ordner im Backend-Container. Standard ist `/media`. Speichere den Pfad und starte **Bibliothek scannen** oder unter **Meldungen** den **Lokalen Scan**. Bereits importierte Szenen bleiben sichtbar.
+
+Die Whisparr-Pfadzuordnung übersetzt den Dateipfad vor dem Import. Wenn Whisparr die Bibliothek als `/data/Filme` sieht und Nocturne als `/media/Filme`, ordne diese beiden Pfade einander zu und setze den Bibliothekspfad auf `/media/Filme`. Dann bleibt ein benachbarter Ordner `/media/Quellen` beim lokalen Scan außen vor. [Unraid-Beispiel mit relativen Symlinks](deploy/unraid/br0.md#bibliothek-und-quellen-trennen)
+
 ## Unraid mit eigener IP pro Container
 
 Für **Custom: br0** findest du [vier DockerMan-Vorlagen](deploy/unraid/br0/) und eine [Schritt-für-Schritt-Anleitung](deploy/unraid/br0.md) für die lokalen Builds und den getrennten Start im vorhandenen LAN. Die IPs, Pfade und Zugangsdaten trägst du direkt in Unraid ein.

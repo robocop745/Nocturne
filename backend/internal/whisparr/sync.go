@@ -141,7 +141,8 @@ func (w *Worker) drain(task job) {
 			if scan.Completed+1 == scan.Instances {
 				if failure := w.inventory(ctx); failure != nil {
 					reportCtx, finish := context.WithTimeout(context.Background(), 5*time.Second)
-					w.Report(reportCtx, 0, 0, "Inventory", "/media", "read")
+					path, _ := w.LibraryPath(reportCtx)
+					w.Report(reportCtx, 0, 0, "Inventory", path, "read")
 					finish()
 					err = failure
 				}
@@ -199,6 +200,10 @@ func (w *Worker) run(ctx context.Context, instance, id, file int64, event string
 		}
 		return e
 	}
+	library, e := w.LibraryPath(ctx)
+	if e != nil {
+		return e
+	}
 	var movies []movie
 	if id == 0 {
 		e = i.get(ctx, "movie", &movies)
@@ -250,7 +255,10 @@ func (w *Worker) run(ctx context.Context, instance, id, file int64, event string
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		err := w.importMovie(ctx, i, m, refs)
+		err := w.importMovie(ctx, i, m, refs, library)
+		if errors.Is(err, errOutsideLibrary) {
+			continue
+		}
 		if err != nil {
 			reason := scanner.Failure{Path: m.MovieFile.Path, Reason: "metadata"}
 			errors.As(err, &reason)
@@ -298,7 +306,10 @@ func stash(s string) any {
 	}
 	return nil
 }
-func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs) error {
+
+var errOutsideLibrary = errors.New("outside library")
+
+func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs, library string) error {
 	if m.ID <= 0 {
 		return errors.New("invalid id")
 	}
@@ -309,6 +320,9 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs) e
 	path, e := scanner.Resolve(raw, i.Mappings)
 	if e != nil {
 		return scanner.Failure{Path: raw, Reason: "mapping"}
+	}
+	if !strings.HasPrefix(path, library+"/") {
+		return errOutsideLibrary
 	}
 	info, e := scanner.Scan(ctx, w.Root, path, w.Cache)
 	if e != nil {

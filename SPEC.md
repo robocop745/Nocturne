@@ -34,6 +34,8 @@ Die Daten fließen ausschließlich von Whisparr nach Nocturne. Die Anwendung lie
 | Route | Vertrag |
 | --- | --- |
 | POST /api/admin/inventory | Admin, lokaler Abgleich ohne Whisparr, 202 oder 409 bei belegtem Worker |
+| GET /api/admin/library | Admin, liefert den globalen Bibliothekspfad als `{"path":"/media"}` |
+| POST /api/admin/library | Admin, gleicher JSON-Aufbau. 204 gespeichert, 409 während Scan/Sync, 422 bei ungültigem oder unlesbarem Ordner |
 | GET /api/admin/inventory?q= | Admin, optionaler Teilpfad, liefert running und bis zu 500 offene paths |
 | POST /api/admin/curate | Admin, title (1–240 Zeichen), description, tags (bis zu 64 gemeinsame Namen) und paths (1–500 offene Dateien, höchstens ein Video). Für Änderungen id statt paths. 200 mit id, 409 bei veralteter Auswahl, 422 bei nicht lesbaren Medien |
 | GET /api/labels | Eigene private Tags und für Admins auch gemeinsame lokale Tags, einschließlich unbenutzter Einträge |
@@ -263,3 +265,9 @@ Anleitung und DockerMan-Templates liegen unter [deploy/unraid](deploy/unraid/REA
 - Fehlende, leere oder unvollständig auflösbare Genre- und Systemtaglisten werden pro Quelle nur ergänzt. Eine aktive Sperrregel schützt ihre bisherige Zuordnung auch bei verkürzten, formal gültigen Listen. Nach Aufhebung der Regel kann der nächste vollständige Import sie entfernen.
 - Der Player fordert Playback beim Abspielen oder Fortsetzen an. Qualitätswahl vor dem Start setzt nur die Präferenz. Ein expliziter Weitersehen-Link mit positivem Zeitstempel startet sofort.
 - `CACHE_MAX_MIB` (51200) und `CACHE_MIN_FREE_MIB` (2048) sind positive ganze MiB. Ein Backend besitzt das Cache-Volume exklusiv. Es zählt Bilder und Trickplay beim ersten Schreibversuch und bilanziert anschließend ersetzte Dateien. HLS wird vor dem Start, während aktiver Jobs sekündlich und nach Bereinigung vermessen. Freier Platz wird per statfs geprüft. Bei erreichtem Limit antwortet ein neuer HLS-Start mit 507, aktive HLS-Jobs werden beendet und bereinigt. Direct Play bleibt verfügbar. Ein Cache-Limit beim Thumbnail-Import schützt den bisherigen Katalogstand vor einer unvollständigen Aktualisierung.
+
+## 11. Bibliotheksordner
+
+Migration 008 speichert in `library_settings` genau eine globale Einstellung mit Standard `/media`. Die Whisparr-Zuordnungen übersetzen zuerst den Pfad. Import, Download und Rename berücksichtigen anschließend nur Dateien unterhalb des gewählten Verzeichnisses. Löschereignisse für vorhandene Zuordnungen behalten ihre bisherige Semantik. Lokale Scans und der Inventarabgleich nach einem Sync berücksichtigen nur diesen Teilbaum, auch bei der Meldung fehlender Dateien.
+
+Ein Wechsel verwirft veraltete Inventarmeldungen transaktional. Der nächste Scan baut diese neu auf. Bestehende Katalogeinträge, Interaktionen und RBAC-Regeln bleiben erhalten. Die Einstellung ist kein Zugriffsfilter. Der schreibgeschützte Mount `/media` bleibt die äußere Grenze für die Auflösung relativer Videolinks. Der Inventarabgleich akzeptiert gültige, bereits importierte Videolinks, folgt aber keinen verlinkten Verzeichnissen.

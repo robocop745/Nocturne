@@ -1,4 +1,11 @@
 const english = {
+  Bibliothekspfad: 'Library path',
+  'Pfad speichern': 'Save path',
+  'Ordner im Backend-Container für lokale Scans und Whisparr-Importe nach der Pfadzuordnung. Bereits importierte Medien bleiben sichtbar.': 'Folder in the backend container for local scans and Whisparr imports after path mapping. Previously imported media remain visible.',
+  'Wähle einen lesbaren Ordner unter /media ohne symbolische Links im Ordnerpfad.': 'Choose a readable folder under /media without symbolic links in the folder path.',
+  'Ein Scan oder Sync läuft noch. Warte bis zum Abschluss.': 'A scan or sync is in progress. Wait for it to finish.',
+  'Pfad gespeichert. Starte jetzt einen neuen Scan.': 'Path saved. Start a new scan now.',
+  'Die Zuordnung übersetzt Pfade. Den Bibliothekspfad legst du unter System fest.': 'Mappings translate paths. Set the library path under System.',
   'Zu wenig Cache-Speicher. Bitte die Administration kontaktieren.': 'Insufficient cache space. Contact the administrator.',
   'Cache-Limit erreicht. Speicherplatz und Reserve prüfen.': 'Cache limit reached. Check disk space and reserve.',
   'Mehrere Videos im Ordner. Fotos bitte manuell zuordnen.': 'Multiple videos in folder. Assign photos manually.',

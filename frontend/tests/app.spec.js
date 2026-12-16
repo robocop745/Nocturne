@@ -544,3 +544,19 @@ test('gallery and quality selection stay idle until play', async ({ page }) => {
   expect(starts).toHaveLength(1);
   expect(starts[0]).toContain('quality=720');
 });
+
+test('admin can validate and persist the library path on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/admin');
+  const input = page.getByLabel('Bibliothekspfad');
+  const save = page.getByRole('button', { name: 'Pfad speichern' });
+  await expect(input).toHaveValue('/media');
+  await input.fill('/outside');
+  await save.click();
+  await expect(page.getByText(/Wähle einen lesbaren Ordner/)).toBeVisible();
+  await input.fill('/media/Meine Filme');
+  await save.click();
+  await expect(page.getByText(/Pfad gespeichert/)).toBeVisible();
+  await page.reload();
+  await expect(input).toHaveValue('/media/Meine Filme');
+});

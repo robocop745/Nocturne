@@ -195,6 +195,9 @@
       />
     </label>
     <h3>{tr('Pfadzuordnungen')}</h3>
+    <p class="muted">
+      {tr('Die Zuordnung übersetzt Pfade. Den Bibliothekspfad legst du unter System fest.')}
+    </p>
     {#each instance.mappings as map, i}
       <div class="pair">
         <label>

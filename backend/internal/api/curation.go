@@ -38,6 +38,32 @@ func (s *server) curationRoutes(router chi.Router, worker *whisparr.Worker) {
 	if worker == nil {
 		return
 	}
+	router.Get("/api/admin/library", guard(true, func(w http.ResponseWriter, r *http.Request, u user) {
+		path, err := worker.LibraryPath(r.Context())
+		if err != nil {
+			w.WriteHeader(503)
+			return
+		}
+		respond(w, 200, obj{"path": path})
+	}))
+	router.Post("/api/admin/library", guard(true, func(w http.ResponseWriter, r *http.Request, u user) {
+		var in struct {
+			Path string `json:"path"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		switch worker.SetLibraryPath(r.Context(), in.Path) {
+		case nil:
+			w.WriteHeader(204)
+		case whisparr.ErrLibraryPath:
+			w.WriteHeader(422)
+		case whisparr.ErrLibraryBusy:
+			w.WriteHeader(409)
+		default:
+			w.WriteHeader(503)
+		}
+	}))
 	router.Post("/api/admin/inventory", guard(true, func(w http.ResponseWriter, r *http.Request, u user) {
 		if !worker.Scan(nil) {
 			w.WriteHeader(409)

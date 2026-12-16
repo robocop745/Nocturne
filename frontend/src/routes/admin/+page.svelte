@@ -6,6 +6,7 @@
   import { resource } from '$lib/resource.svelte';
   import Status from '$lib/Status.svelte';
   import JobPanel from './JobPanel.svelte';
+  import LibraryPath from './LibraryPath.svelte';
   import Issues from './Issues.svelte';
   import Accounts from './Accounts.svelte';
   import Whisparr from './Whisparr.svelte';
@@ -139,6 +140,7 @@
         </div>
       {:else}<p>{tr('Keine aktiven Übertragungen')}</p>{/each}
     </section>
+    <LibraryPath />
     <div class="pair">
       <JobPanel scan={true} />
       <JobPanel scan={false} />
