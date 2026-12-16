@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Container version="2">
+  <Name>nocturne-search</Name>
+  <Repository>nocturne-search:local</Repository>
+  <Registry />
+  <Network>br0</Network>
+  <MyIP />
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Project>https://github.com/robocop745/Nocturne</Project>
+  <Support>https://github.com/robocop745/Nocturne/blob/main/deploy/unraid/br0.md</Support>
+  <Overview>Meilisearch auf Port 7700. Nur dem Backend Zugriff geben. Unter Fixed IP address eine eigene freie IP eintragen.</Overview>
+  <Category>MediaServer:Video</Category>
+  <WebUI />
+  <ExtraParams>--read-only --cap-drop=ALL --security-opt=no-new-privileges:true --tmpfs=/tmp:rw,noexec,nosuid,size=64m</ExtraParams>
+  <Config Name="Suchindex" Target="/meili_data" Default="/mnt/cache/appdata/nocturne/search" Mode="rw" Description="Suchindex auf dem SSD-Pool. Der Ordner muss für 1000:1000 beschreibbar sein." Type="Path" Display="always" Required="true" Mask="false">/mnt/cache/appdata/nocturne/search</Config>
+  <Config Name="MEILI_MASTER_KEY" Target="MEILI_MASTER_KEY" Default="" Mode="" Description="Mit openssl rand -hex 32 erzeugen. Diesen Wert im Backend als MEILI_API_KEY verwenden." Type="Variable" Display="always" Required="true" Mask="true" />
+  <Config Name="MEILI_ENV" Target="MEILI_ENV" Default="production" Mode="" Description="Produktionsmodus mit Schlüsselpflicht." Type="Variable" Display="always" Required="true" Mask="false">production</Config>
+  <Config Name="MEILI_NO_ANALYTICS" Target="MEILI_NO_ANALYTICS" Default="true" Mode="" Description="Telemetrie deaktivieren." Type="Variable" Display="always" Required="true" Mask="false">true</Config>
+</Container>

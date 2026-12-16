@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Container version="2">
+  <Name>nocturne-backend</Name>
+  <Repository>nocturne-backend:local</Repository>
+  <Registry />
+  <Network>br0</Network>
+  <MyIP />
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Project>https://github.com/robocop745/Nocturne</Project>
+  <Support>https://github.com/robocop745/Nocturne/blob/main/deploy/unraid/br0.md</Support>
+  <Overview>API und Medienverarbeitung auf Port 8080. Zuerst Datenbank und Suche starten. Unter Fixed IP address eine eigene freie IP eintragen.</Overview>
+  <Category>MediaServer:Video</Category>
+  <WebUI />
+  <ExtraParams>--user=99:100 --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --tmpfs=/tmp:rw,noexec,nosuid,size=64m</ExtraParams>
+  <Config Name="Medien" Target="/media" Default="/mnt/user/media" Mode="ro" Description="Medien-Share mit Leserechten für 99:100. In Nocturne als Ziel des Whisparr-Pfad-Mappings verwenden." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/media</Config>
+  <Config Name="Konfiguration" Target="/appdata/config" Default="/mnt/user/appdata/nocturne/config" Mode="ro" Description="Schreibgeschützte Konfiguration." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/nocturne/config</Config>
+  <Config Name="Mediencache" Target="/appdata/cache" Default="/mnt/cache/appdata/nocturne/cache" Mode="rw" Description="Bilder, Trickplay und HLS auf dem SSD-Pool. Schreibrechte für 99:100 erforderlich." Type="Path" Display="always" Required="true" Mask="false">/mnt/cache/appdata/nocturne/cache</Config>
+  <Config Name="DATABASE_URL" Target="DATABASE_URL" Default="" Mode="" Description="Benutzer, Passwort, DB-IP und Datenbank einsetzen. Beispiel für ein isoliertes Netz: postgres://nocturne:PASSWORT@192.168.178.212:5432/nocturne?sslmode=disable" Type="Variable" Display="always" Required="true" Mask="true" />
+  <Config Name="MEILI_URL" Target="MEILI_URL" Default="" Mode="" Description="URL der Suche ohne Pfad, z. B. http://192.168.178.213:7700" Type="Variable" Display="always" Required="true" Mask="false" />
+  <Config Name="MEILI_API_KEY" Target="MEILI_API_KEY" Default="" Mode="" Description="Schlüssel der Suche, standardmäßig der Wert von MEILI_MASTER_KEY." Type="Variable" Display="always" Required="true" Mask="true" />
+  <Config Name="ENCRYPTION_KEY" Target="ENCRYPTION_KEY" Default="" Mode="" Description="Genau 64 Hexzeichen mit openssl rand -hex 32 erzeugen. Für Whisparr und 2FA dauerhaft sichern." Type="Variable" Display="always" Required="true" Mask="true" />
+  <Config Name="PUBLIC_ORIGIN" Target="PUBLIC_ORIGIN" Default="" Mode="" Description="Browseradresse wie ORIGIN im Frontend, z. B. https://nocturne.example.org oder http://192.168.178.210:3000 ohne abschließenden Schrägstrich." Type="Variable" Display="always" Required="true" Mask="false" />
+  <Config Name="ALLOW_HTTP" Target="ALLOW_HTTP" Default="false" Mode="" Description="Nur für einen HTTP-Test im vertrauenswürdigen LAN auf true setzen. Bei HTTPS false belassen." Type="Variable" Display="always" Required="true" Mask="false">false</Config>
+  <Config Name="TRUSTED_PROXIES" Target="TRUSTED_PROXIES" Default="" Mode="" Description="Frontend-IP als CIDR, z. B. 192.168.178.210/32. Bei HTTPS zusätzlich die Proxy-IP mit /32 durch Komma getrennt eintragen." Type="Variable" Display="always" Required="true" Mask="false" />
+  <Config Name="NO_PROXY" Target="NO_PROXY" Default="localhost,127.0.0.1,::1" Mode="" Description="Bei ausgehendem HTTP-Proxy die internen Adressen von Meilisearch und Whisparr mit Komma ergänzen, ohne Protokoll und Port." Type="Variable" Display="always" Required="true" Mask="false">localhost,127.0.0.1,::1</Config>
+  <Config Name="ADMIN_USER" Target="ADMIN_USER" Default="admin" Mode="" Description="Benutzername für die Erstinstallation." Type="Variable" Display="always" Required="true" Mask="false">admin</Config>
+  <Config Name="ADMIN_PASSWORD" Target="ADMIN_PASSWORD" Default="" Mode="" Description="Bei leerer Datenbank erforderlich. 16–256 UTF-8-Bytes ohne umschließende Anführungszeichen. Nach Anmeldung leeren." Type="Variable" Display="always" Required="false" Mask="true" />
+  <Config Name="REQUIRE_2FA_FOR_ADMINS" Target="REQUIRE_2FA_FOR_ADMINS" Default="false" Mode="" Description="Zwei-Faktor-Anmeldung für Admins erzwingen (true oder false)." Type="Variable" Display="always" Required="true" Mask="false">false</Config>
+  <Config Name="REQUIRE_2FA_ALL" Target="REQUIRE_2FA_ALL" Default="false" Mode="" Description="Zwei-Faktor-Anmeldung für alle Konten erzwingen (true oder false)." Type="Variable" Display="always" Required="true" Mask="false">false</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="Benutzer-ID passend zu --user in Extra Parameters." Type="Variable" Display="always" Required="true" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Gruppen-ID passend zu --user in Extra Parameters." Type="Variable" Display="always" Required="true" Mask="false">100</Config>
+  <Config Name="CACHE_MAX_MIB" Target="CACHE_MAX_MIB" Default="51200" Mode="" Description="Gesamtbudget für Bilder, Trickplay und HLS in MiB." Type="Variable" Display="always" Required="true" Mask="false">51200</Config>
+  <Config Name="CACHE_MIN_FREE_MIB" Target="CACHE_MIN_FREE_MIB" Default="2048" Mode="" Description="Mindestens freier Platz auf dem Cache-Volume in MiB." Type="Variable" Display="always" Required="true" Mask="false">2048</Config>
+  <Config Name="TRANSCODER_HWACCEL" Target="TRANSCODER_HWACCEL" Default="cpu" Mode="" Description="cpu, auto oder nvenc. Für NVIDIA zusätzlich --runtime=nvidia in Extra Parameters ergänzen." Type="Variable" Display="always" Required="true" Mask="false">cpu</Config>
+  <Config Name="NVIDIA_VISIBLE_DEVICES" Target="NVIDIA_VISIBLE_DEVICES" Default="void" Mode="" Description="Für NVIDIA die GPU-UUID aus nvidia-smi -L verwenden. Sonst void belassen." Type="Variable" Display="always" Required="true" Mask="false">void</Config>
+  <Config Name="NVIDIA_DRIVER_CAPABILITIES" Target="NVIDIA_DRIVER_CAPABILITIES" Default="compute,video,utility" Mode="" Description="Treiberfunktionen für NVIDIA-Transcoding." Type="Variable" Display="always" Required="true" Mask="false">compute,video,utility</Config>
+</Container>

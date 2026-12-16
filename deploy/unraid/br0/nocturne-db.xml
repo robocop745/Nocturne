@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Container version="2">
+  <Name>nocturne-db</Name>
+  <Repository>postgres:17-alpine</Repository>
+  <Registry />
+  <Network>br0</Network>
+  <MyIP />
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Project>https://github.com/robocop745/Nocturne</Project>
+  <Support>https://github.com/robocop745/Nocturne/blob/main/deploy/unraid/br0.md</Support>
+  <Overview>PostgreSQL 17 auf Port 5432. Nur dem Backend Zugriff geben. Unter Fixed IP address eine eigene freie IP eintragen.</Overview>
+  <Category>MediaServer:Video</Category>
+  <WebUI />
+  <ExtraParams>--read-only --cap-drop=ALL --security-opt=no-new-privileges:true --tmpfs=/tmp:rw,noexec,nosuid,size=64m --cap-add=CHOWN --cap-add=DAC_OVERRIDE --cap-add=FOWNER --cap-add=SETUID --cap-add=SETGID --tmpfs=/var/run/postgresql:rw,noexec,nosuid,size=16m --health-cmd='pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' --health-interval=10s</ExtraParams>
+  <Config Name="PostgreSQL-Daten" Target="/var/lib/postgresql/data" Default="/mnt/cache/appdata/nocturne/postgres" Mode="rw" Description="Lokales Datenverzeichnis auf dem SSD-Pool. Poolnamen prüfen und vom Mover ausschließen." Type="Path" Display="always" Required="true" Mask="false">/mnt/cache/appdata/nocturne/postgres</Config>
+  <Config Name="POSTGRES_DB" Target="POSTGRES_DB" Default="nocturne" Mode="" Description="Datenbankname für DATABASE_URL im Backend." Type="Variable" Display="always" Required="true" Mask="false">nocturne</Config>
+  <Config Name="POSTGRES_USER" Target="POSTGRES_USER" Default="nocturne" Mode="" Description="Benutzer für DATABASE_URL im Backend." Type="Variable" Display="always" Required="true" Mask="false">nocturne</Config>
+  <Config Name="POSTGRES_PASSWORD" Target="POSTGRES_PASSWORD" Default="" Mode="" Description="Für die Erstinitialisierung. Mit openssl rand -hex 32 erzeugen und in DATABASE_URL einsetzen." Type="Variable" Display="always" Required="true" Mask="true" />
+</Container>

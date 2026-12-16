@@ -1,6 +1,10 @@
 # Nocturne als Einzelcontainer auf Unraid
 
-Die beiden DockerMan-Vorlagen verwenden lokal gebaute Images. Sie setzen ein eigenes Bridge-Netz, einen TLS-Proxy und eine feste Frontend-IP voraus. Nur das Frontend ist ein Einstiegspunkt. Prüfe vorab, dass 172.30.96.0/28 frei ist. Bei einer Änderung Netzwerk, feste IPs und TRUSTED_PROXIES gemeinsam anpassen.
+**Eigene LAN-IP pro Container?** Folge der [Anleitung für das vorhandene Netzwerk br0](br0.md) mit [vier DockerMan-Vorlagen](br0/). Überspringe die folgenden Schritte zur Einrichtung eines separaten Netzwerks.
+
+## Alternative mit eigener Docker-Bridge
+
+Die beiden DockerMan-Vorlagen in diesem Ordner verwenden lokal gebaute Images. Sie setzen ein eigenes Bridge-Netz, einen TLS-Proxy und eine feste Frontend-IP voraus. Nur das Frontend ist ein Einstiegspunkt. Prüfe vorab, dass 172.30.96.0/28 frei ist. Bei einer Änderung Netzwerk, feste IPs und TRUSTED_PROXIES gemeinsam anpassen.
 
 ## 1. Images und Speicher vorbereiten
 

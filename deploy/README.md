@@ -79,7 +79,9 @@ Die lokalen Ports 5432 und 7700 sind nur an Loopback gebunden. GET /api/health e
 
 ## Unraid
 
-[Einzelcontainer mit DockerMan-Vorlagen, GPU, TLS und Wiederherstellung](unraid/README.md)
+Bei einer eigenen LAN-IP pro Container verwende die [vier br0-Vorlagen und die Anleitung für DockerMan](unraid/br0.md).
+
+Für ein [eigenes Bridge-Netz mit DockerMan](unraid/README.md) oder Compose gelten die folgenden Hinweise.
 
 - Images mit Compose bauen oder einzeln mit den jeweiligen Build-Kontexten backend, frontend und deploy (Meili.Dockerfile). Container im selben benutzerdefinierten Bridge-Netz wie in docker-compose.yml benennen. PostgreSQL und Meilisearch ohne veröffentlichte Ports betreiben. Das Postgres-Image initialisiert sein Volume selbst und wechselt für den Server zum postgres-Nutzer. Der Meilisearch-Datenordner gehört 1000:1000.
 - APPDATA z. B. /mnt/user/appdata/nocturne und MEDIA_PATH z. B. /mnt/user/media. config und Medien schreibgeschützt einbinden. cache vorab für die gewählte UID/GID beschreibbar machen. PG-Daten lokal auf einem für PostgreSQL geeigneten Dateisystem halten. Vor Updates Datenbank und Konfiguration sichern.

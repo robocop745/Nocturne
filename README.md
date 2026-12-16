@@ -18,6 +18,10 @@ Unter **Bibliothek → Metadaten prüfen** findest du Szenen ohne Performer, ohn
 
 Auf dem Smartphone kannst du die Schnellfilter seitlich verschieben. Unter dem Player liegen **Abspielen** bzw. **Fortsetzen** und bei vorhandenen Fotos der direkte Galerie-Sprung mit Bilderanzahl.
 
+## Unraid mit eigener IP pro Container
+
+Für **Custom: br0** findest du [vier DockerMan-Vorlagen](deploy/unraid/br0/) und eine [Schritt-für-Schritt-Anleitung](deploy/unraid/br0.md) für die lokalen Builds und den getrennten Start im vorhandenen LAN. Die IPs, Pfade und Zugangsdaten trägst du direkt in Unraid ein.
+
 ## Schnellstart mit Docker Compose
 
 Du brauchst einen ausgecheckten Projektordner sowie Docker mit BuildKit und Compose v2. Die Standardinstallation läuft auf der CPU. Für den automatischen Import benötigst du eine erreichbare Whisparr-v3-Instanz mit API-Key und Lesezugriff auf deren Medien.
