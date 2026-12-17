@@ -56,6 +56,24 @@
   }
 </script>
 
+<svelte:window
+  onkeydown={(e) => {
+    if (
+      e.key !== '/' ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      e.defaultPrevented ||
+      document.querySelector('dialog[open], :fullscreen') ||
+      (e.target instanceof Element &&
+        e.target.closest('input, textarea, select, [contenteditable]'))
+    )
+      return;
+    e.preventDefault();
+    input.focus();
+    input.select();
+  }}
+/>
 <form
   class="search"
   role="search"
@@ -72,6 +90,7 @@
     onkeydown={(e) => {
       if (e.key === 'Escape') open = false;
     }}
+    aria-keyshortcuts="/"
     aria-label={tr('Suche')}
     bind:this={input}
     autocomplete="off"
@@ -80,7 +99,7 @@
     onfocus={() => (open = true)}
     oninput={typing}
   />
-  {#if term}<button
+  {#if !term}<kbd aria-hidden="true">/</kbd>{:else}<button
       type="button"
       aria-label={tr('Leeren')}
       onclick={() => {

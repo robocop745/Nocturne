@@ -12,6 +12,13 @@ Nocturne ist eine selbst gehostete Streaming- und Fotogalerie-Plattform für **W
 - **Konten und Rechte** – Persönliche Favoriten, Bewertungen, Verlauf und eigene Tags. Rollen und Tag-Regeln steuern den Zugriff. TOTP mit einmaligen Wiederherstellungscodes kann für Admins oder alle Konten verpflichtend sein.
 - **Bedienung** – Dunkle Oberfläche mit Play-Overlay, Fortschrittsanzeige und „Fortsetzen“ auf der Szenenseite. Unter **Profil → Sprache** lässt sich Deutsch oder Englisch für alle Geräte des Kontos wählen. Ohne Auswahl gilt die Browsersprache mit Deutsch als Rückfall. Titel und Namen aus der Bibliothek bleiben unverändert.
 
+## Navigation und Kartenansicht
+
+- Auf **Home** öffnet **Fortsetzen** das zuletzt unterbrochene Video an der gespeicherten Stelle. **Details** führt ohne automatischen Start zur Szene. Weitere Videos erreichst du durch Wischen oder über die Pfeile.
+- In **Bibliothek**, **Foto-Sets** und auf den Detailseiten von Performern und Studios wechselst du über die Rastersymbole zwischen großen und kompakten Karten. Die Auswahl gilt für diese Ansichten im selben Browser. Auf schmalen Handys passen im kompakten Raster zwei Karten nebeneinander.
+- Ausgewählte Tags, Performer, Studios und Auflösungen erscheinen über der Trefferliste. Mit dem Kreuz entfernst du einzelne Filter. Ein Minus markiert ausgeschlossene Tags.
+- Mit der Taste `/` springst du von der Seite in die Suche. Auf Tablets startet die Seitenleiste bei wenig Platz mit Symbolen. Über die Schaltfläche links neben der Suche kannst du sie aufklappen. Eine manuelle Auswahl bleibt im Browser gespeichert.
+
 ## Mixe und Katalogpflege
 
 Auf **Home** und in der **Bibliothek** öffnen „Ungesehen in 4K“, „Szenen mit Foto-Set“ und „Ungesehene Favoriten“ die passenden Suchergebnisse. Für einen eigenen Mix wählst du in der Bibliothek Filter, Suchtext oder mehrere Tags und Performer aus. Tippe auf **Mix speichern**, vergib einen Namen und bestätige mit **Speichern**. Deine Mixe sind auf allen Geräten deines Kontos verfügbar. Sie zeigen bei jedem Öffnen die aktuellen Treffer innerhalb deiner Zugriffsrechte. In der Bibliothek entfernt das Papierkorb-Symbol einen Mix.

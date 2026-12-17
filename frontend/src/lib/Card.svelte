@@ -5,15 +5,14 @@
   import Film from '@lucide/svelte/icons/film';
   import Heart from '@lucide/svelte/icons/heart';
   import { time, resolution, type Scene, type PhotoSet } from './catalog';
-  let { item, resume = false }: { item: Scene | PhotoSet; resume?: boolean } =
-    $props();
+  let { item }: { item: Scene | PhotoSet } = $props();
   let scene = $derived('scene_id' in item ? null : item);
   let image = $derived('cover' in item ? item.cover : scene?.poster);
   let failed = $state<string>();
   let href = $derived(
     'scene_id' in item
       ? '/scenes/' + item.scene_id + '?set=' + item.id
-      : '/scenes/' + item.id + (resume ? '?t=' + item.progress_seconds : ''),
+      : '/scenes/' + item.id,
   );
 </script>
 
@@ -46,9 +45,6 @@
       {#if scene && !scene.photo_only}
         <span class="duration">{time(scene.duration_seconds)}</span>
         <div class="play"><Play size={22} fill="currentColor" /></div>
-        {#if resume}<span class="resume-time">
-            {time(scene.progress_seconds)}
-          </span>{/if}
         {#if scene.progress_seconds > 0 && scene.duration_seconds > 0}<div
             class="progress"
           >
@@ -63,14 +59,20 @@
     </div>
     <h3 title={item.title}>{item.title}</h3>
   </a>
-  {#if scene?.studio}<a class="muted text-sm" href="/studios/{scene.studio.id}">
+  {#if scene?.studio}<a
+      class="muted text-sm studio"
+      href="/studios/{scene.studio.id}"
+    >
       {scene.studio.name}
     </a>{/if}
   {#if scene?.performers.length}
     <div class="pills">
-      {#each scene.performers as p}<a href="/performers/{p.id}">
+      {#each scene.performers.slice(0, 3) as p}<a href="/performers/{p.id}">
           {p.name}
         </a>{/each}
+      {#if scene.performers.length > 3}<a {href}>
+          +{scene.performers.length - 3}
+        </a>{/if}
     </div>
   {/if}
 </article>

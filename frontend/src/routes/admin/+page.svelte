@@ -116,7 +116,7 @@
 
 <div class="manage">
   <h1>Administration</h1>
-  <div class="actions">
+  <div class="actions admin-nav">
     {#each ['System', tr('Konten'), 'Whisparr', tr('Meldungen')] as name}<button
         class="soft"
         aria-pressed={tab === name}

@@ -1,4 +1,8 @@
 const english = {
+  Fortsetzen: 'Resume',
+  'Kompakte Karten': 'Compact cards',
+  'Große Karten': 'Large cards',
+  'Filter entfernen': 'Remove filter',
   'Tg.': 'd',
   'Std.': 'h',
   'Min.': 'min',

@@ -1,6 +1,8 @@
 <script lang="ts">
   import Mixes from '$lib/Mixes.svelte';
   import { tr } from '$lib/i18n.svelte';
+  import Carousel from '$lib/Carousel.svelte';
+  import Continue from '$lib/Continue.svelte';
   import Rail from '$lib/Rail.svelte';
   import ScanLink from '$lib/ScanLink.svelte';
   import Status from '$lib/Status.svelte';
@@ -47,17 +49,25 @@
   );
 </script>
 
-<h1>Home</h1>
-<Mixes />
+<h1 class="sr-only">Home</h1>
 <Status source={home} />
 {#if home.data}
-  {#each rows as row}
+  {#if home.data.resume.length}
+    <Carousel kind="resume" count={home.data.resume.length}>
+      {#snippet heading()}<h2>
+          <History size={17} />{tr('Weiterschauen')}
+        </h2>{/snippet}
+      {#each home.data.resume as scene (scene.id)}<Continue {scene} />{/each}
+    </Carousel>
+  {/if}
+  <Mixes />
+  {#each rows.slice(1) as row}
     {@const items = home.data[row.key]}
     {#if items.length}
       <Rail
         title={row.title}
         {items}
-        resume={row.key === 'resume'}
+        icon={row.icon}
         href={'href' in row ? row.href : undefined}
       />
     {/if}

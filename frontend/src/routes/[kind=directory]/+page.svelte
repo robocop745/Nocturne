@@ -25,8 +25,14 @@
   });
 </script>
 
-<h1>{kind === 'performers' ? tr('Performer') : 'Studios'}</h1>
-<div class="flex gap-3 mb-6">
+<h1 class="flex flex-wrap gap-3 items-center">
+  {kind === 'performers' ? tr('Performer') : 'Studios'}{#if list.data}<span
+      class="muted text-base font-medium tracking-normal"
+    >
+      {items.length}
+    </span>{/if}
+</h1>
+<div class="directory-tools">
   <input
     type="search"
     bind:value={term}
@@ -41,7 +47,7 @@
 </div>
 <Status source={list} />
 {#if list.data}
-  <div class="profiles">
+  <div class="profiles" class:studios={kind === 'studios'}>
     {#each items.slice(offset, offset + 60) as item}
       <a href="/{kind}/{item.id}" class="panel">
         <div class="portrait">
@@ -52,12 +58,15 @@
             />{:else}{item.name[0]}{/if}
         </div>
         <h3>{item.name}</h3>
-        <span class="muted text-sm">{item.count ?? 0} {tr('Szenen')}</span>
+        <span class="muted text-sm">
+          {item.count ?? 0}
+          {item.count === 1 ? tr('Szene') : tr('Szenen')}
+        </span>
       </a>
     {:else}<p>{tr('Keine Treffer')}</p>{/each}
   </div>
   {#if items.length > 60}
-    <div class="actions my-6">
+    <div class="flex justify-center gap-3 items-center flex-wrap my-6">
       <button
         class="soft"
         disabled={!offset}
@@ -84,3 +93,19 @@
     </div>
   {/if}
 {/if}
+
+<style>
+  .directory-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+    max-width: 660px;
+    margin-bottom: 24px;
+  }
+  @media (max-width: 420px) {
+    .directory-tools {
+      grid-template-columns: minmax(0, 1fr) 100px;
+      gap: 8px;
+    }
+  }
+</style>

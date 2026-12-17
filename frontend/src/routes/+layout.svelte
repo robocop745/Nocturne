@@ -33,8 +33,10 @@
     password = $state('');
   let code = $state('');
   let starting = $state(true);
-  let slim = $state(false),
-    menu = $state<HTMLDialogElement>(),
+  let preference = $state<boolean>();
+  let windowWidth = $state(0);
+  const slim = $derived(preference ?? windowWidth <= 1100);
+  let menu = $state<HTMLDialogElement>(),
     reveal = $state(false);
   const links = $derived([
     { name: 'Home', href: '/', icon: House },
@@ -82,7 +84,12 @@
   }
   onMount(() => {
     initLanguage();
-    slim = localStorage.getItem('compact') === '1';
+    try {
+      const compact = localStorage.getItem('compact');
+      if (compact !== null) preference = compact === '1';
+    } catch {
+      // Use the responsive default if preferences cannot be stored.
+    }
     void session('me');
     const expired = () => {
       user = null;
@@ -93,13 +100,14 @@
   });
 </script>
 
+<svelte:window bind:innerWidth={windowWidth} />
 <svelte:head>
   <title
     >{links.find((l) => l.href === active)?.name ?? tr('Szene')} · Nocturne</title
   >
 </svelte:head>
 {#snippet brand()}
-  <a href="/" class="brand">
+  <a href="/" class="brand" aria-label="Nocturne">
     <img src="/moon.svg" alt="" width="34" height="34" /><span>Nocturne</span>
   </a>
 {/snippet}
@@ -192,10 +200,15 @@
     <header class="top">
       <button
         class="icon collapse-btn"
+        aria-expanded={!slim}
         aria-label={tr('Seitenleiste umschalten')}
         onclick={() => {
-          slim = !slim;
-          localStorage.setItem('compact', slim ? '1' : '0');
+          preference = !slim;
+          try {
+            localStorage.setItem('compact', preference ? '1' : '0');
+          } catch {
+            // Keep the current layout in memory.
+          }
         }}
       >
         <PanelLeft size={20} />
@@ -224,7 +237,12 @@
       {#each [links[0], links[1], links[4], links[5]] as item}{@render link(
           item,
         )}{/each}
-      <button onclick={() => menu?.showModal()}>
+      <button
+        class:current={links.some(
+          (item, i) => ![0, 1, 4, 5].includes(i) && item.href === active,
+        )}
+        onclick={() => menu?.showModal()}
+      >
         <Menu size={20} />{tr('Mehr')}
       </button>
     </nav>

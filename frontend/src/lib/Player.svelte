@@ -890,6 +890,7 @@
       margin-right: 10px;
     }
     .bigplay {
+      translate: 0 min(0px, 12cqi - 62px);
       padding: 12px;
     }
   }

@@ -852,3 +852,55 @@ test('double click toggles fullscreen without starting playback', async ({
   await page.waitForTimeout(400);
   await expect(page.locator('video')).toHaveJSProperty('paused', true);
 });
+
+test('responsive navigation, resume actions and search shortcut', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.goto('/');
+  const toggle = page.getByLabel('Seitenleiste umschalten');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('link', { name: 'Fortsetzen' })).toHaveAttribute(
+    'href', '/scenes/3?t=5',
+  );
+  await expect(page.getByRole('link', { name: 'Details' })).toHaveAttribute(
+    'href', '/scenes/3',
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await toggle.click();
+  await page.reload();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('/');
+  const search = page.getByLabel('Suche', { exact: true });
+  await expect(search).toBeFocused();
+  await page.keyboard.type('a/b');
+  await expect(search).toHaveValue('a/b');
+});
+
+test('compact grids and removable filters survive narrow screens and long names', async ({ page }) => {
+  await page.route('**/api/search*', async (route) => {
+    const data = await (await route.fetch()).json();
+    data.scenes = Array.from({ length: 8 }, (_, id) => ({
+      ...data.scenes[0], id, title: 'Lang'.repeat(30),
+    }));
+    data.total = data.scenes.length;
+    return route.fulfill({ json: data });
+  });
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.goto('/library?tag=2&studio=4');
+  await page.getByRole('button', { name: 'Filter entfernen · Blau' }).click();
+  await expect(page).toHaveURL(/library\?studio=4$/);
+  await page.getByRole('button', { name: 'Kompakte Karten' }).click();
+  const grid = page.locator('.cards');
+  await expect(grid).toHaveClass(/compact/);
+  const columns = () => grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+  expect(await columns()).toBe(2);
+  for (const width of [320, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    expect(await columns()).toBeGreaterThanOrEqual(2);
+  }
+  await page.goto('/photos');
+  await expect(grid).toHaveClass(/compact/);
+  await page.getByRole('button', { name: 'Große Karten' }).click();
+  await expect(grid).not.toHaveClass(/compact/);
+});

@@ -122,7 +122,7 @@
 {/if}
 <div class="row flex-wrap gap-3 mt-6">
   <h1 class="!mb-0">{scene.title}</h1>
-  <div class="flex items-center">
+  <div class="flex items-center rounded-2xl bg-white/4 px-2">
     <button
       class="icon mr-3"
       aria-label={tr('Favorit')}
@@ -187,7 +187,9 @@
     </details>
   {/if}
 {/if}
-{#if scene.description}<p class="mt-3 whitespace-pre-wrap break-words">
+{#if scene.description}<p
+    class="mt-3 whitespace-pre-wrap break-words max-w-prose leading-relaxed text-zinc-300"
+  >
     {scene.description}
   </p>{/if}
 {#if !scene.photo_only}

@@ -16,10 +16,12 @@
   import Camera from '@lucide/svelte/icons/camera';
   import EyeOff from '@lucide/svelte/icons/eye-off';
   import Heart from '@lucide/svelte/icons/heart';
+  import Density from '$lib/Density.svelte';
   import Card from '$lib/Card.svelte';
   import Status from '$lib/Status.svelte';
   import { resource } from '$lib/resource.svelte';
   import type { Results } from '$lib/catalog';
+  let compact = $state(false);
   const mobile = new MediaQuery('(max-width: 840px)');
   const groups = [
     { field: 'tags', key: 'tag', title: 'Tags' },
@@ -99,6 +101,18 @@
       else p.append(key, id);
     });
   }
+  const selections = $derived(
+    Array.from(params.entries()).flatMap(([key, id]) => {
+      const group = groups.find(
+        (g) => g.key === (key === 'exclude' ? 'tag' : key),
+      );
+      if (!group) return [];
+      const option = result.data?.facets[group.field]?.find(
+        (entry) => String(entry.id) === id,
+      );
+      return [{ key, id, label: option?.name ?? group.title + ' ' + id }];
+    }),
+  );
   function reset() {
     change((p) => {
       for (const key of [...p.keys()]) if (key !== 'q') p.delete(key);
@@ -211,13 +225,16 @@
   <h1 class="!mb-0">
     {params.has('favorite') ? tr('Favoriten') : tr('Bibliothek')}
   </h1>
-  <button class="soft filter-launch" onclick={() => drawer.showModal()}>
-    <SlidersHorizontal size={17} />{tr('Filter')}
-    {active || ''}
-  </button>
+  <div class="flex items-center gap-3">
+    {#if !mobile.current}{@render manageTags()}{/if}
+    <button class="soft filter-launch" onclick={() => drawer.showModal()}>
+      <SlidersHorizontal size={17} />{tr('Filter')}
+      {active || ''}
+    </button>
+  </div>
 </div>
 {#snippet manageTags()}
-  <a class="accent inline-flex items-center min-h-11 mb-2" href="/tags">
+  <a class="accent inline-flex items-center min-h-11 text-sm" href="/tags">
     {tr('Tags verwalten')} →
   </a>
 {/snippet}
@@ -238,9 +255,7 @@
     <option value="trickplay">{tr('Ohne Trickplay')}</option>
   </select>
 {/snippet}
-{#if !mobile.current}{@render manageTags()}{/if}
 <div class="quick-strip" role="group" aria-label={tr('Schnellfilter')}>
-  {#if !mobile.current}{@render metadata()}{/if}
   {#each quick as q}
     <button
       class="soft"
@@ -257,8 +272,27 @@
       {:else}{q.name}{/if}
     </button>
   {/each}
+  {#if !mobile.current}{@render metadata()}{/if}
 </div>
 <Mixes library />
+{#if selections.length}
+  <div class="selections">
+    {#each selections as choice}
+      <button
+        class="soft"
+        class:excluded={choice.key === 'exclude'}
+        aria-label={tr('Filter entfernen') +
+          ' · ' +
+          (choice.key === 'exclude' ? tr('ausgeschlossen') + ' ' : '') +
+          choice.label}
+        onclick={() => change((p) => p.delete(choice.key, choice.id))}
+      >
+        {#if choice.key === 'exclude'}<Minus size={15} />{/if}
+        {choice.label}<X size={15} />
+      </button>
+    {/each}
+  </div>
+{/if}
 <div class="results">
   <div
     class="panel filter-panel"
@@ -269,12 +303,17 @@
   </div>
   <div class="min-w-0" aria-busy={result.loading}>
     {#if result.data}
-      <p class="muted mb-4" aria-live="polite">
-        {result.data.total}
-        {tr('Treffer')}
-        {params.get('q') ? tr('für „') + params.get('q') + '“' : ''}
-      </p>
-      <div class="cards" class:opacity-60={result.loading}>
+      <div class="row mb-3">
+        <p class="muted break-words min-w-0" aria-live="polite">
+          <strong class="text-white">
+            {result.data.total.toLocaleString(tr('de-DE'))}
+          </strong>
+          {tr('Treffer')}
+          {params.get('q') ? tr('für „') + params.get('q') + '“' : ''}
+        </p>
+        <Density bind:compact />
+      </div>
+      <div class="cards" class:compact class:opacity-60={result.loading}>
         {#each result.data.scenes as item}<Card {item} />{/each}
       </div>
       {#if !result.data.scenes.length}<div class="empty">
@@ -282,17 +321,21 @@
             {tr('Filter löschen')}
           </button>
         </div>{/if}
-      <div class="flex justify-center gap-3 mt-6">
-        {#if number > 1}<button class="soft" onclick={() => jump(number - 1)}>
-            {tr('Zurück')}
-          </button>{/if}
-        {#if number * 36 < result.data.total}<button
-            class="soft"
-            onclick={() => jump(number + 1)}
-          >
-            {tr('Weiter')}
-          </button>{/if}
-      </div>
+      {#if number > 1 || result.data.total > 36}
+        <div class="flex justify-center items-center flex-wrap gap-3 mt-6">
+          {#if number > 1}<button class="soft" onclick={() => jump(number - 1)}>
+              {tr('Zurück')}
+            </button>{/if}
+          <span class="muted text-sm">
+            {number} / {Math.max(number, Math.ceil(result.data.total / 36))}
+          </span>
+          {#if number * 36 < result.data.total}<button
+              class="soft"
+              onclick={() => jump(number + 1)}
+            >
+              {tr('Weiter')}
+            </button>{/if}
+        </div>{/if}
     {:else}<Status source={result} />{/if}
   </div>
 </div>
@@ -306,10 +349,10 @@
       <X />
     </button>
   </div>
-  {#if mobile.current}<div class="compact-tools">
-      {@render manageTags()}{@render metadata()}
-    </div>{/if}
   {@render filters()}
+  {#if mobile.current}<div class="compact-tools">
+      {@render metadata()}{@render manageTags()}
+    </div>{/if}
   <button class="primary sticky bottom-0 w-full" onclick={() => drawer.close()}>
     {result.data?.total ?? 0}
     {tr('Treffer anzeigen')}
@@ -324,19 +367,18 @@
   .quick-strip {
     display: flex;
     gap: 8px;
-    overflow-x: auto;
-    scrollbar-width: thin;
-    padding: 4px 2px 10px;
-    margin-bottom: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
   }
   .quick-strip :is(button, select) {
-    min-height: 46px;
+    min-height: 42px;
     flex: none;
     border-radius: 28px;
     white-space: nowrap;
     font-size: 14px;
   }
   .quick-strip select {
+    margin-left: auto;
     width: auto;
     max-width: min(240px, 72vw);
     text-overflow: ellipsis;
@@ -353,6 +395,36 @@
     min-height: 44px;
     min-width: 44px;
   }
+  .selections {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .selections button {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    min-height: 38px;
+    border-radius: 24px;
+    padding: 7px 12px;
+    background: var(--wash);
+    color: #e1d5ff;
+  }
+  .selections .excluded {
+    background: #ff89ad1c;
+    color: #ffabc4;
+  }
+  .selections button:hover {
+    border-color: currentColor;
+  }
+  @media (max-width: 1200px) {
+    .long {
+      display: none;
+    }
+    .short {
+      display: inline;
+    }
+  }
   @media (max-width: 840px) {
     .library-title {
       margin-bottom: 14px;
@@ -362,26 +434,34 @@
     }
     .quick-strip {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       padding: 0;
       overflow: visible;
       margin-bottom: 12px;
     }
+
     .quick-strip button.soft {
       min-height: 44px;
       padding: 8px;
       font-size: 0.83rem;
       gap: 7px;
     }
-    .long {
-      display: none;
-    }
-    .short {
-      display: inline;
+
+    @media (max-width: 619px) {
+      .quick-strip {
+        gap: 4px;
+      }
+      .quick-strip button.soft {
+        flex-direction: column;
+        border-radius: 12px;
+        padding: 9px 0;
+        gap: 5px;
+        font-size: clamp(0.65rem, 3vw, 0.8rem);
+      }
     }
     .compact-tools {
       display: grid;
-      margin-bottom: 20px;
+      margin-top: 16px;
     }
     .compact-tools select {
       max-width: 100%;
