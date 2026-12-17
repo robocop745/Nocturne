@@ -49,6 +49,7 @@
         cuda?: boolean;
         cuda_requested?: boolean;
         last_method?: string;
+        active?: { scene_id: number; method: string; seconds: number }[];
       };
       api_ms: Record<string, number>;
     };
@@ -74,6 +75,11 @@
     }, 5000);
     return () => clearInterval(timer);
   });
+  function methodLabel(method: string) {
+    if (!method) return tr('Wartet');
+    return (method.startsWith('cuda-') ? 'CUDA' : 'CPU') + ' · ' +
+      (method.endsWith('-full') ? tr('Vollständige Dekodierung') : tr('Schlüsselbilder'));
+  }
   function remaining(seconds: number) {
     const m = Math.ceil(seconds / 60);
     return [
@@ -287,13 +293,11 @@
                 : t.cuda_requested
                   ? tr('CUDA nicht verfügbar') + ' · CPU'
                   : 'CPU'}
+              {#each t.active ?? [] as task (task.scene_id)}
+                <br />{tr('Szene')} #{task.scene_id} · {Math.floor(task.seconds / 60)}:{String(task.seconds % 60).padStart(2, '0')} · {methodLabel(task.method)}
+              {/each}
               {#if t.last_method}
-                <br />{tr('Letzte Vorschau')} · {t.last_method ===
-                'cuda-keyframes'
-                  ? 'CUDA'
-                  : 'CPU'} · {t.last_method === 'cpu-full'
-                  ? tr('Vollständige Dekodierung')
-                  : tr('Schlüsselbilder')}
+                <br />{tr('Letzte Vorschau')} · {methodLabel(t.last_method)}
               {/if}
             </p>
             <button

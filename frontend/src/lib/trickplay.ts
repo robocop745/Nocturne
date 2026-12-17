@@ -40,9 +40,10 @@ export function cues(text: string, base: string): Cue[] {
       sheetHeight: 0,
     });
   }
+  const size = text.match(/^NOTE sheet-size (\d{1,5}) (\d{1,5})\r?$/m);
   const bounds = new Map<string, [number, number]>();
   for (const cue of result) {
-    const [width, height] = bounds.get(cue.image) ?? [0, 0];
+    const [width, height] = bounds.get(cue.image) ?? (size ? [+size[1], +size[2]] : [0, 0]);
     bounds.set(cue.image, [
       Math.max(width, cue.x + cue.width),
       Math.max(height, cue.y + cue.height),

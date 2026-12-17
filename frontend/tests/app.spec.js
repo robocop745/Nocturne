@@ -785,3 +785,28 @@ test('buffered HLS seeks reuse the active transcode with its scene offset', asyn
   await expect.poll(async () => Number(await page.getByLabel('Zeitposition').inputValue())).toBeCloseTo(26, 0);
   expect(starts).toHaveLength(2);
 });
+
+test('live trickplay distinguishes the running scene from the previous decoder', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.route('**/api/admin/system', route => route.fulfill({
+    json: { streams: [], operations: { api_ms: {}, trickplay: {
+      workers: 1, running: 1, pending: 10598, completed: 2, failed: 0,
+      cuda: true, last_method: 'cuda-keyframes',
+      active: [{ scene_id: 57, seconds: 552, method: 'cuda-full' }],
+    } } },
+  }));
+  await page.goto('/admin');
+  await expect(page.getByText(/Szene #57 · 9:12 · CUDA · Vollständige Dekodierung/)).toBeVisible();
+  await expect(page.getByText(/Letzte Vorschau · CUDA · Schlüsselbilder/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});
+
+test('padded trickplay sheets retain their full canvas', async ({ page }) => {
+  await page.route('**/preview.vtt*', route => route.fulfill({
+    contentType: 'text/vtt',
+    body: 'WEBVTT\n\nNOTE sheet-size 640 90\n\n00:00:00.000 --> 00:00:32.000\ntest.webp#xywh=320,0,160,90',
+  }));
+  await page.goto('/scenes/3');
+  await page.getByLabel('Zeitposition').hover();
+  await expect(page.locator('.tip image')).toHaveAttribute('width', '640');
+});

@@ -1,10 +1,12 @@
 package trickplay
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"log"
 	"nocturne/internal/cache"
+	"slices"
 	"time"
 )
 
@@ -17,7 +19,7 @@ func Start(ctx context.Context, db *sql.DB, root, cacheDir string, budget *cache
 	w := &Worker{
 		cudaRequested: cuda, cuda: cuda && cudaAvailable(ctx),
 		ctx: ctx, db: db, root: root, cache: cacheDir, budget: budget,
-		active: map[int64]context.CancelFunc{}, workers: max(1, n),
+		active: map[int64]*taskInfo{}, workers: max(1, n),
 		wake: make(chan struct{}, max(1, n)),
 	}
 	if cuda {
@@ -84,8 +86,8 @@ func (w *Worker) Pause(ctx context.Context, p bool) error {
 	}
 	w.paused = p
 	if p {
-		for _, cancel := range w.active {
-			cancel()
+		for _, job := range w.active {
+			job.cancel()
 		}
 	} else {
 		for range w.workers {
@@ -105,26 +107,35 @@ func (w *Worker) Playback() {
 	defer w.mu.Unlock()
 	now := time.Now()
 	if !now.Before(w.holdUntil) {
-		for _, cancel := range w.active {
-			cancel()
+		for _, job := range w.active {
+			job.cancel()
 		}
 	}
 	w.holdUntil = now.Add(20 * time.Second)
 }
 
+type taskInfo struct {
+	Scene   int64  `json:"scene_id"`
+	Method  string `json:"method"`
+	Seconds int    `json:"seconds"`
+	started time.Time
+	cancel  context.CancelFunc
+}
+
 type Status struct {
-	PlaybackHold  bool   `json:"playback_hold"`
-	CUDARequested bool   `json:"cuda_requested"`
-	CUDA          bool   `json:"cuda"`
-	LastMethod    string `json:"last_method"`
-	Paused        bool   `json:"paused"`
-	Workers       int    `json:"workers"`
-	Running       int    `json:"running"`
-	Pending       int    `json:"pending"`
-	Failed        int    `json:"failed"`
-	Completed     int    `json:"completed"`
-	Checked       int    `json:"checked"`
-	ETA           int    `json:"eta_seconds"`
+	Active        []taskInfo `json:"active,omitempty"`
+	PlaybackHold  bool       `json:"playback_hold"`
+	CUDARequested bool       `json:"cuda_requested"`
+	CUDA          bool       `json:"cuda"`
+	LastMethod    string     `json:"last_method"`
+	Paused        bool       `json:"paused"`
+	Workers       int        `json:"workers"`
+	Running       int        `json:"running"`
+	Pending       int        `json:"pending"`
+	Failed        int        `json:"failed"`
+	Completed     int        `json:"completed"`
+	Checked       int        `json:"checked"`
+	ETA           int        `json:"eta_seconds"`
 }
 
 func (w *Worker) Status(ctx context.Context) (Status, error) {
@@ -133,13 +144,21 @@ func (w *Worker) Status(ctx context.Context) (Status, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	s.Running = len(w.active)
+	var longest time.Duration
+	for _, job := range w.active {
+		elapsed := time.Since(job.started)
+		longest = max(longest, elapsed)
+		s.Active = append(s.Active, taskInfo{Scene: job.Scene, Method: job.Method, Seconds: int(elapsed.Seconds())})
+	}
+	slices.SortFunc(s.Active, func(a, b taskInfo) int { return cmp.Compare(a.Scene, b.Scene) })
 	s.Paused = w.paused
 	s.PlaybackHold = time.Now().Before(w.holdUntil)
 	s.CUDARequested, s.CUDA, s.LastMethod = w.cudaRequested, w.cuda, w.lastMethod
 	s.Workers = w.workers
 	s.Completed = w.completed
 	s.Checked = w.checked
-	if w.completed > 0 && !w.paused && !s.PlaybackHold {
+	// Do not extrapolate a handful of fast jobs while a much longer job is still running.
+	if w.completed >= 5 && !w.paused && !s.PlaybackHold && longest <= 3*(w.elapsed/time.Duration(w.completed)) {
 		s.ETA = int(w.elapsed.Seconds() * float64(s.Pending+s.Running) / float64(w.completed*w.workers))
 	}
 	return s, err
@@ -180,9 +199,9 @@ func (w *Worker) next(ctx context.Context) bool {
 		return false
 	}
 	task, cancel := context.WithCancel(ctx)
-	w.active[id] = cancel
-	w.mu.Unlock()
 	start := time.Now()
+	w.active[id] = &taskInfo{Scene: id, started: start, cancel: cancel}
+	w.mu.Unlock()
 	err = w.Generate(task, id, path, duration, priority == 2)
 	w.mu.Lock()
 	defer w.mu.Unlock()

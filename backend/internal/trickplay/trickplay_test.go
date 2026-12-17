@@ -72,15 +72,17 @@ func TestKeyframeRendering(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer f.Close()
-			method, n, err := render(t.Context(), dir, f, 10, 3, 3, 1, 23, false)
-			if err != nil || method != tc.method || n != 3 {
+			w := Worker{}
+			method, n, err := w.render(t.Context(), 1, dir, f, 10, 3, 3, 1, 23)
+			if err != nil || method != tc.method || len(n) != 3 {
 				t.Fatal(method, n, err)
 			}
 			if tc.method == "cpu-keyframes" {
 				// Force a device error even on hosts with a CUDA driver.
 				t.Setenv("CUDA_VISIBLE_DEVICES", "-1")
-				method, n, err = render(t.Context(), dir, f, 10, 3, 3, 1, 23, true)
-				if err != nil || method != "cpu-keyframes" || n != 3 {
+				w.cuda = true
+				method, n, err = w.render(t.Context(), 1, dir, f, 10, 3, 3, 1, 23)
+				if err != nil || method != "cpu-keyframes" || len(n) != 3 {
 					t.Fatal("failed CUDA fallback", method, n, err)
 				}
 			}
@@ -91,7 +93,7 @@ func TestKeyframeRendering(t *testing.T) {
 func TestPlaybackHold(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	w := Worker{active: map[int64]context.CancelFunc{1: cancel}}
+	w := Worker{active: map[int64]*taskInfo{1: {cancel: cancel}}}
 	w.Playback()
 	if ctx.Err() == nil || w.next(t.Context()) || w.paused {
 		t.Fatal("playback did not suspend work independently")
@@ -100,5 +102,54 @@ func TestPlaybackHold(t *testing.T) {
 	w.Playback()
 	if !time.Now().Before(w.holdUntil) {
 		t.Fatal("heartbeat did not renew hold")
+	}
+}
+
+func TestIsolatedGapKeepsLaterCuesAligned(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("requires ffmpeg")
+	}
+	root := t.TempDir()
+	cmd := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x72:rate=1", "-t", "34", "-g", "100", "-sc_threshold", "0", "-force_key_frames", "0,19,30", "-c:v", "libx264", filepath.Join(root, "movie.mp4"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	w := Worker{root: root, cache: t.TempDir()}
+	if err := w.Generate(t.Context(), 57, "/media/movie.mp4", 34, false); err != nil {
+		t.Fatal(err)
+	}
+	files, _ := filepath.Glob(w.cache + "/*.vtt")
+	if len(files) != 1 {
+		t.Fatal(files)
+	}
+	data, err := os.ReadFile(files[0])
+	if err != nil || w.lastMethod != "cpu-keyframes" || !strings.Contains(string(data), "NOTE sheet-size 640 90") || !strings.Contains(string(data), "00:00:30.000 --> 00:00:34.000\nsheet.webp#xywh=320,0,160,90") {
+		t.Fatal(w.lastMethod, string(data), err)
+	}
+}
+
+// Exercise the fallback order without requiring an NVIDIA device.
+func TestFullCUDAAttemptBeforeSoftware(t *testing.T) {
+	dir := t.TempDir()
+	script := `#!/bin/sh
+case " $* " in
+ *" -skip_frame nokey "*) exit 1 ;;
+ *" -hwaccel cuda "*) printf 'sample=1\n'; echo test >sheet.webp ;;
+ *) exit 2 ;;
+esac
+`
+	if err := os.WriteFile(dir+"/ffmpeg", []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	f, err := os.CreateTemp(dir, "media")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	w := Worker{cuda: true, active: map[int64]*taskInfo{57: {Scene: 57}}}
+	method, starts, err := w.render(t.Context(), 57, dir, f, 10, 1, 1, 1, 5)
+	if err != nil || len(starts) != 1 || method != "cuda-full" || w.active[57].Method != method {
+		t.Fatal(method, starts, err)
 	}
 }

@@ -167,7 +167,7 @@ Die Detailseite und die Galerie starten keine Videokonvertierung. Erst Abspielen
 
 | Variable | Standard | Bedeutung |
 |---|---:|---|
-| `TRICKPLAY_HWACCEL` | cpu | Schlüsselbilder auf CPU oder mit `cuda` auf NVIDIA dekodieren. Bei Problemen übernimmt die CPU. |
+| `TRICKPLAY_HWACCEL` | cpu | Mit `cuda` NVIDIA für Schlüsselbilder und bei Bedarf für die vollständige Dekodierung nutzen. CPU-Rückfall bleibt aktiv. Unter Admin → Wartung stehen Szene, Laufzeit und aktuelles Verfahren je Worker. |
 | `TRICKPLAY_WORKERS` | 1 | Anzahl paralleler Vorschauprozesse von 1 bis 4 |
 | `CACHE_MAX_MIB` | 51200 | Gemeinsames Budget für HLS, Bilder, CUDA und Trickplay in MiB |
 | `CACHE_MIN_FREE_MIB` | 2048 | Mindestreserve auf dem Cache-Dateisystem in MiB |
