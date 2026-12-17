@@ -40,6 +40,8 @@
   let current = $state(0),
     duration = $state(0),
     muted = $state(false),
+    volume = $state(1),
+    adjustable = $state(false),
     loading = $state(false),
     failure = $state(''),
     saveError = $state('');
@@ -76,11 +78,61 @@
         saveError = tr('Fortschritt konnte nicht gespeichert werden.');
       });
   }
+  let lastVolume = 1;
+  let silent = $derived(muted || volume === 0);
+  let percent = $derived(silent ? 0 : Math.round(volume * 100));
+
+  function restoreSound() {
+    // Some mobile browsers reserve volume control for the device buttons.
+    try {
+      const probe = document.createElement('video');
+      probe.volume = 0.5;
+      adjustable = probe.volume === 0.5;
+    } catch {
+      adjustable = false;
+    }
+    try {
+      const saved = JSON.parse(
+        sessionStorage.getItem('nocturne.sound') ?? 'null',
+      );
+      if (
+        adjustable &&
+        typeof saved?.volume === 'number' &&
+        saved.volume > 0 &&
+        saved.volume <= 1
+      )
+        volume = lastVolume = saved.volume;
+      muted = saved?.muted === true;
+    } catch {
+      // Playback is independent of browser storage permissions.
+    }
+  }
+
+  function setSound(level: number, mute: boolean) {
+    if (level > 0) lastVolume = level;
+    volume = level;
+    muted = mute;
+    wake();
+    try {
+      sessionStorage.setItem(
+        'nocturne.sound',
+        JSON.stringify({ volume: lastVolume, muted }),
+      );
+    } catch {
+      // Keep the current setting in memory when storage is disabled.
+    }
+  }
+
+  function toggleMute() {
+    setSound(volume || lastVolume, !silent);
+  }
+
   function wake() {
     hidden = false;
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
-      if (playing && !dragging) hidden = true;
+      if (playing && !dragging && !frame.querySelector('.volume:active'))
+        hidden = true;
     }, 3200);
   }
   export function toggle() {
@@ -241,17 +293,21 @@
     else native.webkitEnterFullscreen?.();
   }
   function shortcut(e: KeyboardEvent) {
+    const target = e.target;
     if (
+      !(target instanceof Element) ||
       e.metaKey ||
       e.ctrlKey ||
       e.altKey ||
-      document.querySelector('dialog[open]') ||
-      (e.target as HTMLElement)?.closest(
-        'input,textarea,select,[contenteditable]',
-      )
+      document.querySelector('dialog[open]')
     )
       return;
-    if (e.key === ' ' && (e.target as HTMLElement)?.closest('button')) return;
+    if (target.matches('.volume')) {
+      if (e.key.startsWith('Arrow')) return;
+    } else if (target.closest('input,textarea,select,[contenteditable]')) {
+      return;
+    }
+    if (e.key === ' ' && target.closest('button')) return;
     switch (e.key.toLowerCase()) {
       case ' ':
       case 'k':
@@ -266,7 +322,7 @@
         skip(10);
         break;
       case 'm':
-        muted = !muted;
+        toggleMute();
         break;
       case 'f':
         void fullscreen();
@@ -331,6 +387,7 @@
     void load(position(scene.progress_seconds), true);
   }
   onMount(() => {
+    restoreSound();
     client = crypto.getRandomValues(new Uint32Array(4)).join('-');
     duration = scene.duration_seconds || 0;
     if (start > 0) void load(position(start), true);
@@ -384,6 +441,7 @@
     poster={scene.poster}
     playsinline
     bind:muted
+    bind:volume
     onplay={() => {
       playing = true;
       onStarted();
@@ -508,7 +566,8 @@
         }}
       />
     </div>
-    <div class="flex items-center gap-1">
+    <span class="clock tabular-nums">{time(current)} / {time(duration)}</span>
+    <div class="toolbar flex items-center gap-1">
       <button aria-label={playing ? 'Pause' : tr('Abspielen')} onclick={toggle}>
         {#if playing}<Pause />{:else}<Play />{/if}
       </button>
@@ -528,11 +587,32 @@
       </button>
       <button
         aria-label={tr('Ton umschalten')}
-        onclick={() => (muted = !muted)}
+        aria-pressed={silent}
+        onclick={toggleMute}
       >
-        {#if muted}<VolumeX />{:else}<Volume2 />{/if}
+        {#if silent}<VolumeX />{:else}<Volume2 />{/if}
       </button>
-      <span class="tabular-nums">{time(current)} / {time(duration)}</span>
+      {#if adjustable}
+        <div class="sound">
+          <input
+            class="volume"
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            aria-label={tr('Lautstärke')}
+            aria-valuetext={percent + ' %'}
+            value={percent}
+            oninput={(e) => {
+              const level = e.currentTarget.valueAsNumber;
+              setSound(level / 100, level === 0);
+            }}
+            onpointerup={wake}
+            onpointercancel={wake}
+          />
+          <span aria-hidden="true">{percent} %</span>
+        </div>
+      {/if}
       <span class="ml-auto wide">
         {mode === 'direct'
           ? 'Direct Play'
@@ -573,6 +653,7 @@
 
 <style>
   .player {
+    container-type: inline-size;
     position: relative;
     background: black;
     border-radius: 16px;
@@ -632,6 +713,10 @@
     }
   }
   .controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 12px;
     position: absolute;
     bottom: 0;
     left: 0;
@@ -640,6 +725,39 @@
     padding: 30px 16px 8px;
     font-size: 13px;
     transition: opacity 0.2s;
+  }
+  .toolbar {
+    grid-column: 1 / -1;
+  }
+  .clock {
+    white-space: nowrap;
+    text-shadow: 0 1px 3px black;
+  }
+  .sound {
+    position: relative;
+    width: clamp(72px, 18cqi, 120px);
+    min-width: 0;
+    margin-right: 6px;
+  }
+  .volume {
+    height: 44px;
+    cursor: pointer;
+  }
+  .sound span {
+    display: none;
+    position: absolute;
+    left: 50%;
+    bottom: 100%;
+    transform: translateX(-50%);
+    background: #161622;
+    border-radius: 6px;
+    padding: 3px 7px;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .sound:hover span,
+  .sound:has(:focus-visible, :active) span {
+    display: block;
   }
   .quiet {
     opacity: 0;
@@ -677,7 +795,7 @@
   svg {
     overflow: hidden;
   }
-  @media (max-width: 640px) {
+  @container (max-width: 680px) {
     .wide {
       display: none;
     }
@@ -697,10 +815,13 @@
       min-height: 44px;
       padding: 6px;
     }
-    .controls .tabular-nums {
-      min-width: 0;
-      text-align: center;
-      line-height: 1.1;
+    .toolbar {
+      gap: 0;
+    }
+    .sound {
+      flex: 1;
+      max-width: 140px;
+      margin-right: 10px;
     }
     .bigplay {
       padding: 12px;

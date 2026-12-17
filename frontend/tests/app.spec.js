@@ -686,3 +686,69 @@ test('mobile rows snap to whole cards and all quick filters fit', async ({ page 
   await page.getByLabel('Metadaten prüfen').selectOption('thumbnail');
   await expect(page).toHaveURL(/missing=thumbnail/);
 });
+
+test('player volume, mute and restore work across stream changes', async ({ page }) => {
+  await page.goto('/scenes/3');
+  const volume = page.getByRole('slider', { name: 'Lautstärke' });
+  const mute = page.getByRole('button', { name: 'Ton umschalten' });
+  const video = page.locator('video');
+  await volume.click();
+  await expect(volume).toHaveValue('50');
+  await volume.press('ArrowLeft');
+  await expect(video).toHaveJSProperty('volume', 0.49);
+  await expect(video).toHaveJSProperty('currentTime', 0);
+  await volume.press('m');
+  await expect(video).toHaveJSProperty('muted', true);
+  await expect(volume).toHaveValue('0');
+  await mute.click();
+  await expect(volume).toHaveValue('49');
+  await volume.press('Home');
+  await expect(mute).toHaveAttribute('aria-pressed', 'true');
+  await mute.click();
+  await expect(video).toHaveJSProperty('volume', 0.49);
+  await page.locator('.surface').click();
+  await expect(page.getByText('Direct Play', { exact: true })).toBeVisible();
+  await page.getByLabel('Qualität').selectOption('720');
+  await expect(page.getByText('NVENC')).toBeVisible();
+  await expect(page.getByLabel('Zeitposition')).toBeEnabled();
+  await expect(video).toHaveJSProperty('volume', 0.49);
+  await mute.click();
+  await page.reload();
+  await expect(mute).toHaveAttribute('aria-pressed', 'true');
+  await volume.press('ArrowRight');
+  await expect(video).toHaveJSProperty('muted', false);
+  await expect(video).toHaveJSProperty('volume', 0.01);
+});
+
+test.describe('mobile volume', () => {
+  test.use({ hasTouch: true, viewport: { width: 320, height: 680 } });
+  test('touch changes volume without seeking or clipping the toolbar', async ({ page }) => {
+    await page.goto('/scenes/3');
+    const volume = page.getByLabel('Lautstärke');
+    for (const width of [320, 390, 433, 768]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(volume).toBeVisible();
+      const bounds = await volume.boundingBox();
+      expect(bounds.width).toBeGreaterThanOrEqual(44);
+      expect(bounds.height).toBeGreaterThanOrEqual(44);
+      expect(await page.locator('.controls').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await volume.tap();
+      await expect(page.locator('video')).toHaveJSProperty('currentTime', 0);
+      expect(Number(await volume.inputValue())).toBeCloseTo(50, -1);
+    }
+  });
+
+  test('device-only volume still allows mute', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(HTMLMediaElement.prototype, 'volume', {
+        get: () => 1,
+        set: () => {},
+      });
+    });
+    await page.goto('/scenes/3');
+    const mute = page.getByLabel('Ton umschalten');
+    await mute.tap();
+    await expect(page.locator('video')).toHaveJSProperty('muted', true);
+    await expect(page.getByLabel('Lautstärke')).toHaveCount(0);
+  });
+});

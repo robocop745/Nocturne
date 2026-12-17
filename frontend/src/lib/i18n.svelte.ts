@@ -160,6 +160,7 @@ const english = {
   '10 Sekunden zurück': 'Back 10 seconds',
   '10 Sekunden vor': 'Forward 10 seconds',
   'Ton umschalten': 'Toggle sound',
+  Lautstärke: 'Volume',
   Qualität: 'Quality',
   Vollbild: 'Fullscreen',
   'Fortschritt konnte nicht gespeichert werden.': 'Could not save progress.',
