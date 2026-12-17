@@ -505,17 +505,20 @@ aside .signout {
   gap: 26px;
   align-items: start;
 }
-.filter-panel {
+.filter-panel.fits {
   position: sticky;
   top: 92px;
-  max-height: calc(100dvh - 112px);
-  overflow: auto;
-  scrollbar-width: thin;
+}
+.facet-toggle {
+  min-height: 40px;
+}
+.facet-toggle[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
 }
 .facet {
-  padding: 16px 0;
+  padding-top: 8px;
   border-top: 1px solid var(--line);
-  margin-top: 14px;
+  margin-top: 8px;
   font-size: 14px;
 }
 .segmented {
@@ -534,9 +537,6 @@ aside .signout {
 }
 .options {
   margin-top: 8px;
-  max-height: 260px;
-  overflow: auto;
-  scrollbar-width: thin;
 }
 .options button {
   width: 100%;
@@ -831,6 +831,7 @@ progress {
   font-variant-numeric: tabular-nums;
 }
 .tag-groups {
+  align-items: start;
   border-top: 1px solid var(--line);
   padding-block: 26px;
   display: grid;

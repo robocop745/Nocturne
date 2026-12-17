@@ -347,14 +347,25 @@
     e.preventDefault();
     wake();
   }
+  let startTouch: Touch | undefined;
+  let lastTouch = 0;
+  let controls: HTMLDivElement;
+  function cancelTap() {
+    clearTimeout(tapTimer);
+    startTouch = undefined;
+    lastTap = 0;
+    pinch = 0;
+  }
   function touchStart(e: TouchEvent) {
+    startTouch = e.touches[0];
     if (e.touches.length === 2) {
-      clearTimeout(tapTimer);
+      cancelTap();
       const [a, b] = e.touches;
       pinch = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
     }
   }
   function touchEnd(e: TouchEvent) {
+    lastTouch = Date.now();
     if (pinch) {
       if (e.touches.length === 1) {
         const a = e.changedTouches[0],
@@ -370,22 +381,39 @@
       if (!e.touches.length) pinch = 0;
       return;
     }
+    const start = startTouch;
+    startTouch = undefined;
+    const touch = e.changedTouches[0];
+    const visible = !hidden;
+    wake();
+    if (
+      !start ||
+      Math.hypot(touch.clientX - start.clientX, touch.clientY - start.clientY) >
+        12 ||
+      (playing && touch.clientY >= controls.getBoundingClientRect().top - 6)
+    ) {
+      cancelTap();
+      return;
+    }
     const rect = video.getBoundingClientRect();
-    const side =
-      e.changedTouches[0].clientX < rect.left + rect.width / 2 ? -1 : 1;
-    const now = Date.now();
+    const x = (touch.clientX - rect.left) / rect.width;
+    const side = x < 0.5 ? -1 : 1;
     clearTimeout(tapTimer);
-    if (now - lastTap < 310 && side === lastSide) {
+    if (lastTouch - lastTap < 310 && side === lastSide) {
       skip(10 * side);
       lastTap = 0;
     } else {
-      lastTap = now;
+      lastTap = lastTouch;
       lastSide = side;
-      tapTimer = setTimeout(() => {
-        if (hidden) wake();
-        else toggle();
-      }, 320);
+      if (!playing || (visible && x > 0.3 && x < 0.7))
+        tapTimer = setTimeout(toggle, 320);
     }
+  }
+  function surfaceClick(e: MouseEvent) {
+    if (!e.detail) return toggle();
+    if (Date.now() - lastTouch < 500) return;
+    clearTimeout(tapTimer);
+    if (e.detail === 1) tapTimer = setTimeout(toggle, 300);
   }
   function scrub(e: PointerEvent) {
     const rect = (e.currentTarget as HTMLInputElement).getBoundingClientRect();
@@ -445,7 +473,15 @@
 <div
   class="player"
   bind:this={frame}
-  onpointermove={wake}
+  onpointermove={(e) => {
+    if (e.pointerType === 'mouse') wake();
+  }}
+  onpointerdowncapture={(e) => {
+    if (e.target instanceof Node && controls.contains(e.target)) {
+      cancelTap();
+      wake();
+    }
+  }}
   role="group"
   aria-label={tr('Videoplayer')}
 >
@@ -499,9 +535,12 @@
   <button
     class="surface"
     aria-label={tr('Wiedergabe umschalten')}
-    onclick={(e) => {
-      if (!lastTap || Date.now() - lastTap > 500) toggle();
+    onclick={surfaceClick}
+    ondblclick={() => {
+      cancelTap();
+      if (Date.now() - lastTouch >= 500) void fullscreen();
     }}
+    ontouchcancel={cancelTap}
     ontouchstart={touchStart}
     ontouchend={(e) => {
       e.preventDefault();
@@ -522,7 +561,12 @@
         {tr('Erneut versuchen')}
       </button>
     </div>{/if}
-  <div class="controls" class:quiet={hidden} onfocusin={wake}>
+  <div
+    bind:this={controls}
+    class="controls"
+    class:quiet={hidden}
+    onfocusin={wake}
+  >
     <div class="timeline">
       {#if preview !== null}
         <div
@@ -808,6 +852,14 @@
   }
   svg {
     overflow: hidden;
+  }
+  @media (pointer: coarse) {
+    .timeline input {
+      height: clamp(24px, 28cqi - 56px, 44px);
+    }
+    .tip {
+      bottom: 100%;
+    }
   }
   @container (max-width: 680px) {
     .wide {

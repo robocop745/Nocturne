@@ -1,4 +1,6 @@
 <script lang="ts">
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
+  import { getSession } from '$lib/session';
   import { matchesTag } from '$lib/tagSearch';
   import { MediaQuery } from 'svelte/reactivity';
   import Pencil from '@lucide/svelte/icons/pencil';
@@ -25,6 +27,26 @@
     { field: 'studios', key: 'studio', title: 'Studios' },
     { field: 'resolutions', key: 'height', title: tr('Auflösung') },
   ] as const;
+  const storageKey = 'library.facets.' + getSession()()?.username;
+  const initialLimit = 6;
+  let panelHeight = $state(0);
+  let viewportHeight = $state(0);
+  let expanded = $state<Record<string, boolean>>({ tag: true });
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? '{}');
+    for (const { key } of groups)
+      if (typeof saved?.[key] === 'boolean') expanded[key] = saved[key];
+  } catch {
+    // Storage may be unavailable.
+  }
+  function toggleGroup(key: string) {
+    expanded[key] = !expanded[key];
+    try {
+      sessionStorage.setItem(storageKey, JSON.stringify(expanded));
+    } catch {
+      // Keep the selection in memory.
+    }
+  }
   const quick = [
     { key: 'manual', name: tr('Manuell identifiziert'), icon: Pencil },
     { key: 'pictures', name: tr('Nur mit Foto-Set'), icon: Camera },
@@ -89,6 +111,8 @@
   }
 </script>
 
+<svelte:window bind:innerHeight={viewportHeight} />
+
 {#snippet filters()}
   <div class="row">
     <strong>{tr('Filter')} {active || ''}</strong><button
@@ -100,10 +124,22 @@
   </div>
   {#each groups as group}
     {@const mode = group.key + '_mode'}
+    {@const count =
+      params.getAll(group.key).length +
+      (group.key === 'tag' ? params.getAll('exclude').length : 0)}
     <section class="facet">
       <div class="row">
-        <strong>{group.title}</strong>
-        {#if group.key === 'tag' || group.key === 'performer'}
+        <button
+          class="facet-toggle flex items-center gap-2 font-bold grow"
+          aria-expanded={!!expanded[group.key]}
+          aria-label={group.title}
+          onclick={() => toggleGroup(group.key)}
+        >
+          <ChevronDown size={16} />
+          {group.title}
+          {#if count}<span class="accent">{count}</span>{/if}
+        </button>
+        {#if expanded[group.key] && (group.key === 'tag' || group.key === 'performer')}
           <div
             class="segmented"
             role="group"
@@ -118,53 +154,56 @@
           </div>
         {/if}
       </div>
-      {#if group.key === 'tag'}<p class="muted text-xs my-2">
-          {tr('+ Einschließen · − Ausschließen · Neutral')}
-        </p>{/if}
-      {#if group.key === 'tag' || (result.data?.facets[group.field]?.length ?? 0) > 60}
-        <input
-          type="search"
-          aria-label={group.title + ' · ' + tr('Namen filtern')}
-          placeholder={tr('Namen filtern …')}
-          bind:value={terms[group.key]}
-        />
-      {/if}
-      <div class="options">
-        {#each options[group.field].slice(0, limits[group.key] ?? 60) as option}
-          {@const id = String(option.id)}
-          {@const state = selected(group.key, id)}
-          <button
-            class:yes={state === 1}
-            class:no={state === -1}
-            aria-label={option.name +
-              ' ' +
-              (state === 1
-                ? tr('eingeschlossen')
-                : state === -1
-                  ? tr('ausgeschlossen')
-                  : 'neutral')}
-            onclick={() => toggle(group.key, id)}
-          >
-            <span class="box">
-              {#if state === 1}{#if group.key === 'tag'}<Plus
-                    size={14}
-                  />{:else}<Check size={14} />{/if}{:else if state === -1}<Minus
-                  size={14}
-                />{/if}
-            </span>
-            {option.name}{#if option.source === 'local'}
-              · {tr('Gemeinsam')}{:else if option.source === 'custom'}
-              · {tr('Privat')}{/if}<small>{option.count ?? 0}</small>
-          </button>
-        {/each}
-        {#if options[group.field].length > (limits[group.key] ?? 60)}
-          <button
-            onclick={() => (limits[group.key] = (limits[group.key] ?? 60) + 60)}
-          >
-            {tr('Mehr anzeigen')}
-          </button>
+      {#if expanded[group.key]}
+        {#if group.key === 'tag'}<p class="muted text-xs my-2">
+            {tr('+ Einschließen · − Ausschließen · Neutral')}
+          </p>{/if}
+        {#if group.key === 'tag' || (result.data?.facets[group.field]?.length ?? 0) > initialLimit}
+          <input
+            type="search"
+            aria-label={group.title + ' · ' + tr('Namen filtern')}
+            placeholder={tr('Namen filtern …')}
+            bind:value={terms[group.key]}
+          />
         {/if}
-      </div>
+        <div class="options">
+          {#each options[group.field].slice(0, limits[group.key] ?? initialLimit) as option}
+            {@const id = String(option.id)}
+            {@const state = selected(group.key, id)}
+            <button
+              class:yes={state === 1}
+              class:no={state === -1}
+              aria-label={option.name +
+                ' ' +
+                (state === 1
+                  ? tr('eingeschlossen')
+                  : state === -1
+                    ? tr('ausgeschlossen')
+                    : 'neutral')}
+              onclick={() => toggle(group.key, id)}
+            >
+              <span class="box">
+                {#if state === 1}{#if group.key === 'tag'}<Plus
+                      size={14}
+                    />{:else}<Check
+                      size={14}
+                    />{/if}{:else if state === -1}<Minus size={14} />{/if}
+              </span>
+              {option.name}{#if option.source === 'local'}
+                · {tr('Gemeinsam')}{:else if option.source === 'custom'}
+                · {tr('Privat')}{/if}<small>{option.count ?? 0}</small>
+            </button>
+          {/each}
+          {#if options[group.field].length > (limits[group.key] ?? initialLimit)}
+            <button
+              onclick={() =>
+                (limits[group.key] = (limits[group.key] ?? initialLimit) + 30)}
+            >
+              {tr('Mehr anzeigen')}
+            </button>
+          {/if}
+        </div>
+      {/if}
     </section>
   {/each}
 {/snippet}
@@ -221,7 +260,13 @@
 </div>
 <Mixes library />
 <div class="results">
-  <div class="panel filter-panel">{@render filters()}</div>
+  <div
+    class="panel filter-panel"
+    bind:offsetHeight={panelHeight}
+    class:fits={panelHeight + 112 <= viewportHeight}
+  >
+    {@render filters()}
+  </div>
   <div class="min-w-0" aria-busy={result.loading}>
     {#if result.data}
       <p class="muted mb-4" aria-live="polite">

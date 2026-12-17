@@ -45,6 +45,7 @@
     message = $state(''),
     tag = $state(''),
     favorite = $state(false),
+    hovered = $state(0),
     rating = $state(0),
     tags = $state<Tag[]>([]);
   const groups = {
@@ -136,6 +137,11 @@
     </button>
     {#each [1, 2, 3, 4, 5] as n}<button
         class="py-2 px-1"
+        class:preview={n <= hovered}
+        onpointerenter={(e) => {
+          if (e.pointerType === 'mouse') hovered = n;
+        }}
+        onpointerleave={() => (hovered = 0)}
         aria-label="{n} {tr('Sterne')}"
         aria-pressed={rating === n}
         disabled={saving}
@@ -143,8 +149,8 @@
       >
         <Star
           size={20}
-          color={n <= rating ? '#f5cb77' : '#888899'}
-          fill={n <= rating ? '#f5cb77' : 'none'}
+          color={n <= (hovered || rating) ? '#f5cb77' : '#888899'}
+          fill={n <= (hovered || rating) ? '#f5cb77' : 'none'}
         />
       </button>{/each}
   </div>
@@ -234,13 +240,14 @@
   {/each}
   {#if scene.can_tag}
     <form
-      class="flex gap-2 max-w-sm"
+      class="flex items-center gap-2 min-w-0 max-w-sm"
       onsubmit={(e) => {
         e.preventDefault();
         if (tag.trim()) update({ name: tag.trim() });
       }}
     >
       <input
+        class="min-w-0 h-11"
         aria-label={tr('Eigener Tag')}
         placeholder={tr('Eigener Tag')}
         bind:value={tag}
@@ -248,7 +255,7 @@
         required
       />
       <button
-        class="soft"
+        class="soft h-11"
         aria-label={tr('Tag hinzufügen')}
         disabled={saving || !tag.trim()}
       >
@@ -285,6 +292,9 @@
 {/if}
 
 <style>
+  .preview :global(svg) {
+    filter: drop-shadow(0 0 4px #f5cb7799);
+  }
   .scene-actions:not(.resume-strip),
   .jump {
     display: none;

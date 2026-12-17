@@ -16,6 +16,13 @@ test('dashboard, autocomplete, URL filters and history', async ({ page }) => {
   await expect(
     page.getByRole('button', { name: 'Blau ausgeschlossen' }),
   ).toBeVisible();
+  const performers = page
+    .locator('.filter-panel')
+    .getByRole('button', { name: 'Performer', exact: true });
+  await expect(performers).toHaveAttribute('aria-expanded', 'false');
+  await performers.click();
+  await page.reload();
+  await expect(performers).toHaveAttribute('aria-expanded', 'true');
   await page
     .getByRole('group', { name: 'Performer verknüpfen' })
     .getByText('OR')
@@ -107,6 +114,10 @@ test('profile, gallery, keyboard and user actions', async ({ page }) => {
     'aria-pressed',
     'true',
   );
+  await page.getByLabel('4 Sterne').hover();
+  await expect(page.locator('button.preview svg')).toHaveCount(4);
+  await page.getByLabel('Eigener Tag').hover();
+  await expect(page.locator('button.preview svg')).toHaveCount(0);
   await page.getByLabel('4 Sterne').click();
   await expect(page.getByLabel('4 Sterne')).toHaveAttribute(
     'aria-pressed',
@@ -170,6 +181,24 @@ test('service worker caches only UI assets and offers an offline fallback', asyn
 });
 test.describe('touch', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test('touching the controls cancels a pending pause', async ({ page }) => {
+    await page.goto('/scenes/3');
+    const video = page.locator('video');
+    const surface = page.locator('.surface');
+    await surface.tap({ position: { x: 170, y: 65 } });
+    await expect(video).toHaveJSProperty('paused', false);
+    await surface.tap({ position: { x: 170, y: 65 } });
+    await page.getByLabel('Lautstärke').tap();
+    await page.waitForTimeout(400);
+    await expect(video).toHaveJSProperty('paused', false);
+    await page.getByLabel('Zeitposition').tap({ position: { x: 35, y: 12 } });
+    await expect(video).toHaveJSProperty('paused', false);
+    await expect(page.locator('.controls')).toHaveClass(/quiet/);
+    await surface.tap({ position: { x: 155, y: 155 } });
+    await page.waitForTimeout(400);
+    await expect(video).toHaveJSProperty('paused', false);
+  });
+
   test('double tap skips and swipe advances photos', async ({ page }) => {
     await page.goto('/scenes/3');
     await expect(page.getByLabel('Zeitposition')).toBeEnabled();
@@ -809,4 +838,17 @@ test('padded trickplay sheets retain their full canvas', async ({ page }) => {
   await page.goto('/scenes/3');
   await page.getByLabel('Zeitposition').hover();
   await expect(page.locator('.tip image')).toHaveAttribute('width', '640');
+});
+
+test('double click toggles fullscreen without starting playback', async ({
+  page,
+}) => {
+  await page.goto('/scenes/3');
+  const surface = page.locator('.surface');
+  await surface.dblclick();
+  await expect(page.locator('.player:fullscreen')).toHaveCount(1);
+  await surface.dblclick();
+  await expect(page.locator('.player:fullscreen')).toHaveCount(0);
+  await page.waitForTimeout(400);
+  await expect(page.locator('video')).toHaveJSProperty('paused', true);
 });
