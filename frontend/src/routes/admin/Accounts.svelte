@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { matchesTag } from '$lib/tagSearch';
   import { tr } from '$lib/i18n.svelte';
   import { post } from '$lib/catalog';
   import { resource } from '$lib/resource.svelte';
@@ -228,9 +229,7 @@
           {#if query[group]}
             <div class="actions mt-2">
               {#each (directory.data?.tags ?? [])
-                .filter((t) => t.name
-                      .toLowerCase()
-                      .includes(query[group].toLowerCase()) && !account?.allowed.includes(t.id) && !account?.blocked.includes(t.id))
+                .filter((t) => matchesTag(t.name, query[group]) && !account?.allowed.includes(t.id) && !account?.blocked.includes(t.id))
                 .slice(0, 12) as tag}
                 <button
                   type="button"

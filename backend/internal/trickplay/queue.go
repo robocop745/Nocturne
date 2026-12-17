@@ -9,12 +9,20 @@ import (
 )
 
 func New(ctx context.Context, db *sql.DB, root, cacheDir string, budget *cache.Budget) *Worker {
-	return Start(ctx, db, root, cacheDir, budget, 1)
+	return Start(ctx, db, root, cacheDir, budget, 1, false)
 }
 
 // One backend owns the local cache. Recover interrupted claims before starting workers.
-func Start(ctx context.Context, db *sql.DB, root, cacheDir string, budget *cache.Budget, n int) *Worker {
-	w := &Worker{ctx: ctx, db: db, root: root, cache: cacheDir, budget: budget, active: map[int64]context.CancelFunc{}, workers: max(1, n), wake: make(chan struct{}, max(1, n))}
+func Start(ctx context.Context, db *sql.DB, root, cacheDir string, budget *cache.Budget, n int, cuda bool) *Worker {
+	w := &Worker{
+		cudaRequested: cuda, cuda: cuda && cudaAvailable(ctx),
+		ctx: ctx, db: db, root: root, cache: cacheDir, budget: budget,
+		active: map[int64]context.CancelFunc{}, workers: max(1, n),
+		wake: make(chan struct{}, max(1, n)),
+	}
+	if cuda {
+		log.Printf("trickplay CUDA available=%t", w.cuda)
+	}
 	go func() {
 		for ctx.Err() == nil {
 			var paused bool
@@ -87,14 +95,36 @@ func (w *Worker) Pause(ctx context.Context, p bool) error {
 	return nil
 }
 
+// A progress heartbeat also covers buffered playback with no segment requests.
+// Interruptions release claims through next(), without changing the saved pause.
+func (w *Worker) Playback() {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	now := time.Now()
+	if !now.Before(w.holdUntil) {
+		for _, cancel := range w.active {
+			cancel()
+		}
+	}
+	w.holdUntil = now.Add(20 * time.Second)
+}
+
 type Status struct {
-	Paused    bool `json:"paused"`
-	Workers   int  `json:"workers"`
-	Running   int  `json:"running"`
-	Pending   int  `json:"pending"`
-	Failed    int  `json:"failed"`
-	Completed int  `json:"completed"`
-	ETA       int  `json:"eta_seconds"`
+	PlaybackHold  bool   `json:"playback_hold"`
+	CUDARequested bool   `json:"cuda_requested"`
+	CUDA          bool   `json:"cuda"`
+	LastMethod    string `json:"last_method"`
+	Paused        bool   `json:"paused"`
+	Workers       int    `json:"workers"`
+	Running       int    `json:"running"`
+	Pending       int    `json:"pending"`
+	Failed        int    `json:"failed"`
+	Completed     int    `json:"completed"`
+	Checked       int    `json:"checked"`
+	ETA           int    `json:"eta_seconds"`
 }
 
 func (w *Worker) Status(ctx context.Context) (Status, error) {
@@ -104,9 +134,12 @@ func (w *Worker) Status(ctx context.Context) (Status, error) {
 	defer w.mu.Unlock()
 	s.Running = len(w.active)
 	s.Paused = w.paused
+	s.PlaybackHold = time.Now().Before(w.holdUntil)
+	s.CUDARequested, s.CUDA, s.LastMethod = w.cudaRequested, w.cuda, w.lastMethod
 	s.Workers = w.workers
 	s.Completed = w.completed
-	if w.completed > 0 && !w.paused {
+	s.Checked = w.checked
+	if w.completed > 0 && !w.paused && !s.PlaybackHold {
 		s.ETA = int(w.elapsed.Seconds() * float64(s.Pending+s.Running) / float64(w.completed*w.workers))
 	}
 	return s, err
@@ -131,7 +164,7 @@ func (w *Worker) next(ctx context.Context) bool {
 	var path string
 	var duration float64
 	w.mu.Lock()
-	if w.paused {
+	if w.paused || time.Now().Before(w.holdUntil) {
 		w.mu.Unlock()
 		return false
 	}
@@ -167,6 +200,9 @@ func (w *Worker) next(ctx context.Context) bool {
 	if dbErr != nil {
 		log.Printf("preview completion failed scene=%d", id)
 		return false
+	}
+	if !interrupted {
+		w.checked++
 	}
 	if err == nil && !interrupted {
 		w.completed++

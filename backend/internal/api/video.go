@@ -140,6 +140,7 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 			return
 		}
 		if s.previews != nil {
+			s.previews.Playback()
 			s.previews.Prefer(src.ID)
 		}
 		path := fmt.Sprintf("/api/media/video/%d/", src.ID)
@@ -182,6 +183,7 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 			}
 			defer f.Close()
 			http.NewResponseController(w).SetWriteDeadline(time.Time{})
+			s.previews.Playback()
 			w.Header().Set("Content-Type", "video/mp4")
 			defer s.streams.Direct()()
 			http.ServeContent(w, r, name, time.Time{}, f)
@@ -240,6 +242,7 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 		}
 		defer f.Close()
 		if name != "index.m3u8" {
+			s.previews.Playback()
 			w.Header().Set("Content-Type", "video/mp4")
 			http.ServeContent(w, r, name, time.Time{}, f)
 			return

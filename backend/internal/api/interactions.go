@@ -122,6 +122,9 @@ func (s *server) writeRoutes(router chi.Router) {
 				w.WriteHeader(503)
 				return
 			}
+			if in.Progress != nil && !in.Ended {
+				s.previews.Playback()
+			}
 			w.WriteHeader(204)
 		})
 	}

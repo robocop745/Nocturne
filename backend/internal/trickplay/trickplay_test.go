@@ -1,11 +1,13 @@
 package trickplay
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSprite(t *testing.T) {
@@ -51,5 +53,52 @@ func TestSprite(t *testing.T) {
 	}
 	if w.Available(1, path) {
 		t.Fatal("partial sprite reported as available")
+	}
+}
+
+func TestKeyframeRendering(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("requires ffmpeg")
+	}
+	for _, tc := range []struct{ gop, method string }{{"4", "cpu-keyframes"}, {"100", "cpu-full"}} {
+		t.Run(tc.method, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "movie.mp4")
+			if b, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=256x144:rate=2", "-t", "23", "-g", tc.gop, "-c:v", "libx264", path).CombinedOutput(); err != nil {
+				t.Fatal(err, string(b))
+			}
+			f, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			method, n, err := render(t.Context(), dir, f, 10, 3, 3, 1, 23, false)
+			if err != nil || method != tc.method || n != 3 {
+				t.Fatal(method, n, err)
+			}
+			if tc.method == "cpu-keyframes" {
+				// Force a device error even on hosts with a CUDA driver.
+				t.Setenv("CUDA_VISIBLE_DEVICES", "-1")
+				method, n, err = render(t.Context(), dir, f, 10, 3, 3, 1, 23, true)
+				if err != nil || method != "cpu-keyframes" || n != 3 {
+					t.Fatal("failed CUDA fallback", method, n, err)
+				}
+			}
+		})
+	}
+}
+
+func TestPlaybackHold(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	w := Worker{active: map[int64]context.CancelFunc{1: cancel}}
+	w.Playback()
+	if ctx.Err() == nil || w.next(t.Context()) || w.paused {
+		t.Fatal("playback did not suspend work independently")
+	}
+	w.holdUntil = time.Now().Add(-time.Second)
+	w.Playback()
+	if !time.Now().Before(w.holdUntil) {
+		t.Fatal("heartbeat did not renew hold")
 	}
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { matchesTag } from '$lib/tagSearch';
   import Pencil from '@lucide/svelte/icons/pencil';
   import Mixes from '$lib/Mixes.svelte';
   import { tr } from '$lib/i18n.svelte';
@@ -35,7 +36,9 @@
       groups.map((g) => [
         g.field,
         (result.data?.facets[g.field] ?? []).filter((o) =>
-          o.name.toLowerCase().includes((terms[g.key] ?? '').toLowerCase()),
+          g.key === 'tag'
+            ? matchesTag(o.name, terms[g.key] ?? '')
+            : o.name.toLowerCase().includes((terms[g.key] ?? '').toLowerCase()),
         ),
       ]),
     ),
@@ -116,7 +119,7 @@
       {#if group.key === 'tag'}<p class="muted text-xs my-2">
           {tr('+ Einschließen · − Ausschließen · Neutral')}
         </p>{/if}
-      {#if (result.data?.facets[group.field]?.length ?? 0) > 60}
+      {#if group.key === 'tag' || (result.data?.facets[group.field]?.length ?? 0) > 60}
         <input
           type="search"
           aria-label={group.title + ' · ' + tr('Namen filtern')}

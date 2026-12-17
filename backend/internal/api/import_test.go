@@ -391,8 +391,14 @@ func TestWhisparr(t *testing.T) {
 		Offset    float64 `json:"offset_seconds"`
 	}
 	var direct, hls playback
+	if status, err := s.previews.Status(t.Context()); err != nil || status.PlaybackHold {
+		t.Fatal("unexpected preview hold before playback", status, err)
+	}
 	if json.Unmarshal([]byte(call("GET", scene+"/playback?quality=original", "", 200)), &direct) != nil || direct.Mode != "direct" {
 		t.Fatal(direct)
+	}
+	if status, err := s.previews.Status(t.Context()); err != nil || !status.PlaybackHold || status.Paused || status.ETA != 0 {
+		t.Fatal("expected temporary preview hold", status, err)
 	}
 	ranged := func(path string) {
 		r := httptest.NewRequest("GET", path, nil)

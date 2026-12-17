@@ -106,7 +106,7 @@ func (m *Manager) task(ctx context.Context, method, path string, data any) error
 
 var settings = map[string]object{
 	"scenes": {
-		"searchableAttributes": strings.Fields("title performer_names performer_aliases studio_name parent_studio_name tags description"),
+		"searchableAttributes": strings.Fields("title performer_names performer_aliases studio_name parent_studio_name tags tag_aliases description"),
 		"filterableAttributes": strings.Fields("id tag_ids tags whisparr_tag_ids custom_ids performer_ids studio_id parent_studio_id release_year resolution_tier video_codec has_pictures duration_minutes"),
 		"sortableAttributes":   strings.Fields("release_date_unix added_at_unix duration_seconds title"),
 		"faceting":             object{"maxValuesPerFacet": 100000}, "pagination": object{"maxTotalHits": 1000000}},
@@ -188,6 +188,12 @@ func (m *Manager) sync(ctx context.Context, force bool, progress func(string, in
 			}
 			seen[id] = sha256.Sum256(doc)
 			if full || m.hashes[name][id] != seen[id] {
+				if name == "scenes" {
+					doc, e = withTagAliases(doc)
+					if e != nil {
+						return e
+					}
+				}
 				batch = append(batch, doc)
 			}
 			if len(batch) >= 500 {

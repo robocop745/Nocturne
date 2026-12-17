@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { matchesTag } from '$lib/tagSearch';
   import { tr } from './i18n.svelte';
   import { post, type Tag } from './catalog';
   import { resource } from './resource.svelte';
@@ -16,7 +17,8 @@
     change: (next: Tag[]) => void;
   } = $props();
   const session = getSession();
-  let open = $state(false),
+  let filter = $state(''),
+    open = $state(false),
     busy = $state(false),
     error = $state(''),
     name = $state(''),
@@ -76,8 +78,16 @@
         )}
       </p>
       <Status source={labels} />
+      {#if (labels.data?.length ?? 0) > 0}
+        <input
+          type="search"
+          aria-label={tr('Namen filtern')}
+          placeholder={tr('Namen filtern …')}
+          bind:value={filter}
+        />
+      {/if}
       <div class="flex flex-wrap gap-2">
-        {#each labels.data ?? [] as tag}
+        {#each (labels.data ?? []).filter( (t) => matchesTag(t.name, filter) ) as tag}
           {@const assigned = tags.some((t) => t.id === tag.id)}
           <button
             class="soft min-h-11 break-all"

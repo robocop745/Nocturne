@@ -583,7 +583,7 @@ test('admin monitors photo scan and pauses the preview queue', async ({page})=>{
   let paused = false;
   await page.route('**/api/admin/system',r=>r.fulfill({json:{
     streams:[], operations:{photos:{running:false,total:15,processed:15,failed:1},
-    trickplay:{workers:1,running:0,paused,pending:12,completed:3,failed:0,eta_seconds:80},
+    trickplay:{workers:1,running:0,paused,pending:12,completed:3,failed:0,eta_seconds:90120,last_method:"cpu-keyframes"},
     api_ms:{'/api/search':125}}
   }}));
   await page.route('**/api/admin/queue',r=>{
@@ -591,7 +591,11 @@ test('admin monitors photo scan and pauses the preview queue', async ({page})=>{
     return r.fulfill({status:204});
   });
   await page.goto('/admin');
+  await expect(page.getByText(/1 Tg. 1 Std. 2 Min./)).toBeVisible();
+  await expect(page.getByRole('progressbar', { name: 'Trickplay-Fortschritt' })).toHaveAttribute('value', '3');
+  await expect(page.getByText(/CPU · Schlüsselbilder/)).toBeVisible();
   await page.getByText('Trickplay pausieren').click();
+  await expect(page.getByText(/Geschätzte Restzeit/)).toHaveCount(0);
   await expect(page.getByText('Trickplay fortsetzen')).toBeVisible();
   await expect(page.getByText(/15 \/ 15/)).toBeVisible();
   await page.getByText('Speicher und Diagnose').click();
@@ -606,4 +610,49 @@ test('directory uses bounded pages and resets them on filtering',async({page})=>
   await expect(page.locator('.profiles a')).toHaveCount(5);
   await page.getByLabel('Namen filtern').fill('Person 01');
   await expect(page.locator('.profiles a')).toHaveCount(1);
+});
+
+test('compact tag filter preserves the original label and ID', async ({ page }) => {
+  await page.route('**/api/search*', (route) =>
+    route.fulfill({
+      json: {
+        total: 0,
+        scenes: [],
+        facets: { tags: [{ id: 17, name: 'Ball Gag', count: 2 }, { id: 19, name: 'Blau' }] },
+      },
+    }),
+  );
+  await page.goto('/library');
+  const input = page.getByRole('searchbox', { name: 'Tags · Namen filtern' });
+  const tag = page.getByRole('button', { name: 'Ball Gag neutral' });
+  for (const q of ['ball-gag', 'ball_gag', 'ballgag', 'BALLGAGS']) {
+    await input.fill(q);
+    await expect(tag).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Blau neutral' })).toHaveCount(0);
+  }
+  await tag.click();
+  await expect(page).toHaveURL(/tag=17/);
+});
+
+test('mobile maintenance distinguishes playback hold and CPU fallback', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.route('**/api/admin/system', (route) =>
+    route.fulfill({
+      json: {
+        streams: [],
+        operations: {
+          trickplay: {
+            workers: 1, running: 0, pending: 10650, completed: 6, failed: 0,
+            playback_hold: true, cuda_requested: true, cuda: false, eta_seconds: 90000,
+          },
+          api_ms: {},
+        },
+      },
+    }),
+  );
+  await page.goto('/admin');
+  await expect(page.getByText(/Automatische Pause während/)).toBeVisible();
+  await expect(page.getByText(/CUDA nicht verfügbar/)).toBeVisible();
+  await expect(page.getByText(/Geschätzte Restzeit/)).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });

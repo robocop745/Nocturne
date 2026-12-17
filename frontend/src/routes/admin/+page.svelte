@@ -43,7 +43,12 @@
         failed: number;
         paused: boolean;
         completed: number;
+        checked?: number;
         eta_seconds: number;
+        playback_hold?: boolean;
+        cuda?: boolean;
+        cuda_requested?: boolean;
+        last_method?: string;
       };
       api_ms: Record<string, number>;
     };
@@ -69,6 +74,16 @@
     }, 5000);
     return () => clearInterval(timer);
   });
+  function remaining(seconds: number) {
+    const m = Math.ceil(seconds / 60);
+    return [
+      m >= 1440 && Math.floor(m / 1440) + ' ' + tr('Tg.'),
+      m >= 60 && (Math.floor(m / 60) % 24) + ' ' + tr('Std.'),
+      (m % 60) + ' ' + tr('Min.'),
+    ]
+      .filter(Boolean)
+      .join(' ');
+  }
   let ops = $derived(system?.operations);
   async function start(path: string, body: Record<string, boolean> = {}) {
     if (
@@ -177,82 +192,175 @@
     </div>
     <section class="panel">
       <h2>{tr('Wartung')}</h2>
-      {#if ops?.photos}
-        {@const p = ops.photos}
-        <h3>{tr('Foto-Sets neu einlesen')}</h3>
-        <p class="muted">
-          {p.running
-            ? tr('Läuft …')
-            : p.finished
-              ? new Date(p.finished).toLocaleString(tr('de-DE'))
-              : '–'} · {p.processed} / {p.total} · {p.failed}
-          {tr('Fehler')}
-        </p>
-        {#if p.total}<progress class="w-full" max={p.total} value={p.processed}
-          ></progress>{/if}
-        <button
-          class="soft"
-          disabled={busy || p.running}
-          onclick={() => start('photos')}
-        >
-          {tr('Foto-Scan starten')}
-        </button>
-      {/if}
-      {#if ops?.trickplay}
-        {@const t = ops.trickplay}
-        <h3>Trickplay · {t.running} / {t.workers} {tr('Worker aktiv')}</h3>
-        <p class="muted">
-          {t.completed}
-          {tr('seit Start geprüft')} · {t.pending}
-          {tr('ausstehend ·')}
-          {t.failed}
-          {tr('Fehler')}
-        </p>
-        {#if t.eta_seconds > 0}<p>
-            {tr('Geschätzte Restzeit')} ≈ {Math.ceil(t.eta_seconds / 60)} min
-          </p>{/if}
-        <button
-          class="soft"
-          disabled={busy}
-          onclick={() => start('queue', { paused: !t.paused })}
-        >
-          {t.paused ? tr('Trickplay fortsetzen') : tr('Trickplay pausieren')}
-        </button>
-      {/if}
+      <div class="pair">
+        {#if ops?.photos}
+          {@const p = ops.photos}
+          <article>
+            <div class="line">
+              <h3>{tr('Foto-Sets neu einlesen')}</h3>
+              <span
+                class="badge"
+                class:good={p.running}
+                class:bad={!p.running && p.failed > 0}
+              >
+                {p.running
+                  ? tr('Läuft …')
+                  : p.finished || p.total
+                    ? tr('Abgeschlossen')
+                    : tr('Bereit')}
+              </span>
+            </div>
+            <strong>
+              {p.processed} / {p.total}
+              <span class="muted text-sm"> · {p.failed} {tr('Fehler')}</span>
+            </strong>
+            <progress
+              aria-label={tr('Foto-Scan')}
+              max={p.total || 1}
+              value={p.processed}
+            ></progress>
+            {#if p.finished && !p.running}
+              <p class="muted">
+                {new Date(p.finished).toLocaleString(tr('de-DE'))}
+              </p>
+            {/if}
+            <button
+              class="soft"
+              disabled={busy || p.running}
+              onclick={() => start('photos')}
+            >
+              {tr('Foto-Scan starten')}
+            </button>
+          </article>
+        {/if}
+        {#if ops?.trickplay}
+          {@const t = ops.trickplay}
+          {@const done = t.checked ?? t.completed}
+          {@const total = done + t.running + t.pending}
+          {@const held = t.paused || t.playback_hold}
+          <article>
+            <div class="line">
+              <h3>Trickplay</h3>
+              <span
+                class="badge"
+                class:good={!held && t.running > 0}
+                class:bad={t.failed > 0 && done === total}
+              >
+                {t.paused
+                  ? tr('Manuell pausiert')
+                  : t.playback_hold
+                    ? tr('Automatische Pause während der Wiedergabe')
+                    : t.running
+                      ? tr('Läuft …')
+                      : t.pending
+                        ? tr('Wartet')
+                        : total
+                          ? tr('Abgeschlossen')
+                          : tr('Bereit')}
+              </span>
+            </div>
+            <div class="line">
+              <strong>{done} / {total}</strong><span class="muted text-sm">
+                {tr('Seit Backend-Start')}
+              </span>
+            </div>
+            <progress
+              aria-label={tr('Trickplay-Fortschritt')}
+              max={total || 1}
+              value={done}
+            ></progress>
+            <p class="muted text-sm">
+              {t.running} / {t.workers}
+              {tr('Worker aktiv')} · {t.pending}
+              {tr('ausstehend ·')}
+              {t.failed}
+              {tr('Fehler')}
+            </p>
+            {#if !held && t.eta_seconds > 0}
+              <p class="accent">
+                {tr('Geschätzte Restzeit')} ≈ {remaining(t.eta_seconds)}
+              </p>
+            {/if}
+            <p class="muted text-sm">
+              {t.cuda
+                ? 'NVIDIA CUDA'
+                : t.cuda_requested
+                  ? tr('CUDA nicht verfügbar') + ' · CPU'
+                  : 'CPU'}
+              {#if t.last_method}
+                <br />{tr('Letzte Vorschau')} · {t.last_method ===
+                'cuda-keyframes'
+                  ? 'CUDA'
+                  : 'CPU'} · {t.last_method === 'cpu-full'
+                  ? tr('Vollständige Dekodierung')
+                  : tr('Schlüsselbilder')}
+              {/if}
+            </p>
+            <button
+              class="soft"
+              disabled={busy}
+              onclick={() => start('queue', { paused: !t.paused })}
+            >
+              {t.paused
+                ? tr('Trickplay fortsetzen')
+                : tr('Trickplay pausieren')}
+            </button>
+          </article>
+        {/if}
+      </div>
       {#if ops}
         <details>
-          <summary class="cursor-pointer">
+          <summary class="cursor-pointer font-semibold py-3">
             {tr('Speicher und Diagnose')}
           </summary>
-          {#if ops.cache}<p>
-              Cache · {Math.round(ops.cache.used / 1048576)} / {ops.cache.max /
-                1048576} MiB · HLS {Math.round(ops.cache.hls / 1048576)} MiB
-            </p>{/if}
-          {#if ops.database}
-            {@const db = ops.database}
-            <p>
-              PostgreSQL · {db.scenes}
-              {tr('Szenen')} · {db.performers}
-              {tr('Performer')} · {db.images}
-              {tr('Fotos')} · {db.connections}
-              {tr('Verbindungen aktiv')}
-            </p>
-            <p>
-              {tr('Fehlende Verweise')} · {db.missing_posters} Poster · {db.missing_portraits}
-              Portraits
-            </p>
-          {/if}
-          <p>
-            Meilisearch · {ops.search?.scenes ?? '–'}
-            {tr('Szenen')} · {ops.search?.performers ?? '–'}
-            {tr('Performer')}
-          </p>
-          <h3>{tr('Letzte API-Laufzeiten')}</h3>
-          {#each Object.entries(ops.api_ms) as [route, ms]}<p
-              class="text-sm break-all"
-            >
-              {route} · {ms} ms
-            </p>{/each}
+          <div class="pair">
+            {#if ops.cache}
+              {@const c = ops.cache}
+              <article>
+                <h3>{tr('Cache-Belegung')}</h3>
+                <strong>
+                  {Math.round(c.used / 1048576)} / {c.max / 1048576} MiB
+                </strong>
+                <progress
+                  aria-label={tr('Cache-Belegung')}
+                  value={c.used}
+                  max={c.max || 1}
+                ></progress>
+                <p class="muted">HLS · {Math.round(c.hls / 1048576)} MiB</p>
+              </article>
+            {/if}
+            <article>
+              {#if ops.database}
+                {@const db = ops.database}
+                <h3>PostgreSQL</h3>
+                <p>
+                  {db.scenes}
+                  {tr('Szenen')} · {db.performers}
+                  {tr('Performer')} · {db.images}
+                  {tr('Fotos')}
+                </p>
+                <p class="muted">
+                  {db.connections}
+                  {tr('Verbindungen aktiv')}<br />{tr('Fehlende Verweise')} · {db.missing_posters}
+                  Poster · {db.missing_portraits} Portraits
+                </p>
+              {/if}
+              <h3>Meilisearch</h3>
+              <p>
+                {ops.search?.scenes ?? '–'}
+                {tr('Szenen')} · {ops.search?.performers ?? '–'}
+                {tr('Performer')}
+              </p>
+            </article>
+          </div>
+          <h3 class="mt-5">{tr('Letzte API-Laufzeiten')}</h3>
+          <div class="timings">
+            {#each Object.entries(ops.api_ms).sort((a, b) => b[1] - a[1]) as [route, ms]}
+              <p class="line text-sm break-all">
+                <span>{route} ·</span> <strong>{ms} ms</strong>
+              </p>
+            {/each}
+          </div>
         </details>
       {/if}
       <div class="actions">
@@ -278,3 +386,46 @@
   {:else if tab === tr('Konten')}<Accounts />
   {:else if tab === tr('Meldungen')}<Issues />{:else}<Whisparr />{/if}
 </div>
+
+<style>
+  article {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: clamp(1rem, 2vw, 1.5rem);
+    background: #ffffff05;
+    border: 1px solid #ffffff0f;
+    border-radius: 1rem;
+    font-variant-numeric: tabular-nums;
+    min-width: 0;
+  }
+  .line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    width: 100%;
+  }
+  article button {
+    margin-top: auto;
+  }
+  article strong {
+    font-size: 1.2rem;
+  }
+  progress {
+    width: 100%;
+    height: 0.55rem;
+    accent-color: var(--violet);
+  }
+  .timings {
+    max-height: 18rem;
+    overflow: auto;
+    font-variant-numeric: tabular-nums;
+  }
+  .timings p {
+    border-bottom: 1px solid #ffffff12;
+    padding: 0.55rem 0.3rem;
+  }
+</style>

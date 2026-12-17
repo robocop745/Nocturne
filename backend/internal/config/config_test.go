@@ -16,6 +16,13 @@ func TestHardware(t *testing.T) {
 			t.Fatal(e, c.Hardware)
 		}
 	}
+	for _, mode := range []string{"", "cpu", "cuda", "invalid"} {
+		t.Setenv("TRICKPLAY_HWACCEL", mode)
+		c, err := Load()
+		if (err != nil) != (mode == "invalid") || c.PreviewCUDA != (mode == "cuda") {
+			t.Fatal(mode, err)
+		}
+	}
 }
 
 func TestCacheLimits(t *testing.T) {

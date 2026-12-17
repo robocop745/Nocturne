@@ -296,7 +296,7 @@ func (c catalog) find(suggest bool) (any, error) {
 			}
 		}
 		for _, v := range facets["tags"] {
-			if strings.Contains(strings.ToLower(v.Name), strings.ToLower(f.Q)) {
+			if search.MatchesTag(v.Name, f.Q) {
 				tags = append(tags, v)
 			}
 		}

@@ -50,7 +50,7 @@ func TestSearchIntegration(t *testing.T) {
 	tag := func(name string) int64 {
 		return key("INSERT INTO tags(name,source,external_id) VALUES($1,'stashdb',$2)", name, rand.Text())
 	}
-	a, b := tag("Arctic"), tag("Forbidden")
+	a, b := tag("Ball Gag"), tag("Forbidden")
 	defer pool.Exec("DELETE FROM tags WHERE id IN ($1,$2)", a, b)
 	exec("INSERT INTO user_tag_rules VALUES($1,$2,'allow'),($1,$3,'deny')", user, a, b)
 	parent := key("INSERT INTO studios(name) VALUES('Parent')")
@@ -108,6 +108,11 @@ func TestSearchIntegration(t *testing.T) {
 		}
 	}
 	check("q=Aurrora", 1)
+	check("q=ballgag", 1)
+	check("q=ballgags", 1)
+	if !strings.Contains(call("suggest?q=ballgags", "", 200), "Ball Gag") {
+		t.Fatal("missing compact tag suggestion")
+	}
 	check("missing=thumbnail&height=2160&unseen=1", 1)
 	check("missing=performers", 0)
 	check("missing=tags", 0)

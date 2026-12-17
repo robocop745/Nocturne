@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { matchesTag } from '$lib/tagSearch';
   import TagTargets from '$lib/TagTargets.svelte';
   let selected = $state(0);
   import { tr } from '$lib/i18n.svelte';
@@ -77,9 +78,7 @@
     bind:value={filter}
   />
   <Status source={labels} />
-  {#each (labels.data ?? []).filter((t) => t.name
-      .toLowerCase()
-      .includes(filter.toLowerCase())) as tag (tag.id)}
+  {#each (labels.data ?? []).filter( (t) => matchesTag(t.name, filter) ) as tag (tag.id)}
     <div class="row flex-wrap border-b border-white/10 py-4">
       <div class="min-w-0">
         <a class="accent font-semibold break-all" href="/library?tag={tag.id}">

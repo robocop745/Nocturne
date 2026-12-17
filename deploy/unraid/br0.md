@@ -127,6 +127,8 @@ Wähle anschließend [nocturne-frontend](br0/nocturne-frontend.xml). Trage die f
 
 Für die erste Wiedergabe ist `TRANSCODER_HWACCEL=cpu` voreingestellt. Optional kannst du später [NVIDIA und die Cache-Grenzen](README.md#3-backend-frontend-und-tls) konfigurieren. Behalte dabei deine Netzwerk- und Origin-Werte aus dieser Anleitung bei.
 
+**Trickplay auf NVIDIA testen.** Im Backend unter „Extra Parameters“ zusätzlich `--runtime=nvidia` eintragen. Mit `nvidia-smi -L` die GPU-UUID ermitteln und als `NVIDIA_VISIBLE_DEVICES` setzen. `NVIDIA_DRIVER_CAPABILITIES=compute,video,utility` beibehalten. Die Variable `TRICKPLAY_HWACCEL` bei bestehenden Containern bei Bedarf über „Add another Path, Port, Variable, Label or Device“ als Variable hinzufügen und auf `cuda` setzen. Für den Vergleich `TRICKPLAY_WORKERS=1` und `TRANSCODER_HWACCEL=cpu` lassen. Nach „Apply“ unter **Administration → System → Wartung** die letzte neu erzeugte Vorschau prüfen. „CUDA · Schlüsselbilder“ zeigt den schnellen NVIDIA-Pfad. Bei fehlender Unterstützung arbeitet die CPU weiter. Die NVENC-Anzeige im Systemstatus bezieht sich auf die Videowiedergabe.
+
 ### Bibliothek und Quellen trennen
 
 Wenn deine Bibliothek relative Video-Symlinks enthält, binde den kleinsten gemeinsamen Ordner von Bibliothek und Originalen schreibgeschützt ein. Prüfe mit `readlink` den gespeicherten Linktext. Im Beispiel verweist `Filme/A/video.mp4` auf `../../Quellen/A/original.mp4`.

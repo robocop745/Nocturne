@@ -38,7 +38,7 @@ func TestPreviewRecovery(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	w := trickplay.Start(ctx, pool, root, t.TempDir(), nil, 2)
+	w := trickplay.Start(ctx, pool, root, t.TempDir(), nil, 2, false)
 	wait := func(paused bool) {
 		t.Helper()
 		for end := time.Now().Add(10 * time.Second); time.Now().Before(end); {

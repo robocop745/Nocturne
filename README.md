@@ -165,6 +165,8 @@ Die Detailseite und die Galerie starten keine Videokonvertierung. Erst Abspielen
 
 | Variable | Standard | Bedeutung |
 |---|---:|---|
+| `TRICKPLAY_HWACCEL` | cpu | Schlüsselbilder auf CPU oder mit `cuda` auf NVIDIA dekodieren. Bei Problemen übernimmt die CPU. |
+| `TRICKPLAY_WORKERS` | 1 | Anzahl paralleler Vorschauprozesse von 1 bis 4 |
 | `CACHE_MAX_MIB` | 51200 | Gemeinsames Budget für HLS, Bilder und Trickplay in MiB |
 | `CACHE_MIN_FREE_MIB` | 2048 | Mindestreserve auf dem Cache-Dateisystem in MiB |
 
@@ -176,5 +178,9 @@ Vor dem Update die PostgreSQL-Datenbank sichern. Backend und Frontend aus demsel
 
 1. Unter **Administration → System → Wartung** den **Foto-Scan starten**. Er liest Sidecars bestehender Whisparr-Szenen im Bibliothekspfad ohne erneuten Whisparr-Abruf oder Videoanalyse ein. Für relative Links müssen Bibliothek und Ziele im selben schreibgeschützten `/media`-Mount erreichbar sein. Absolute Links und Ziele außerhalb des Mounts sind gesperrt.
 2. Unter **Meldungen** nach der Reparatur einer Datei den einzelnen Film erneut abrufen. Ein normaler Bibliotheksscan prüft weiterhin die Whisparr-Metadaten. Ab der ersten erfassten Dateiversion spart er bei unveränderten Dateien die Videoanalyse und bei vorhandenem Thumbnail auch die Bildkonvertierung.
-3. **Trickplay** kann pausiert und nach einem Neustart fortgesetzt werden. Die optionale Backend-Variable `TRICKPLAY_WORKERS` erlaubt 1 bis 4 parallele Prozesse. Mit 1 beginnen. Beim Update prüft die Warteschlange alle bestehenden Videos. Gültige Sprites bleiben erhalten. Die geschätzte Restzeit kann anfangs stark schwanken.
+3. **Trickplay** kann pausiert und nach einem Neustart fortgesetzt werden. Die optionale Backend-Variable `TRICKPLAY_WORKERS` erlaubt 1 bis 4 parallele Prozesse. Mit 1 beginnen. Beim Update prüft die Warteschlange alle bestehenden Videos. Gültige Sprites bleiben erhalten. Die geschätzte Restzeit kann anfangs stark schwanken. Die Wartung zeigt den Fortschritt seit dem Backend-Start, die Restzeit in Tagen, Stunden und Minuten und das zuletzt verwendete Verfahren. Während einer Wiedergabe pausiert die Vorschauerstellung automatisch. Sie läuft etwa 20–30 Sekunden nach dem letzten Wiedergabesignal weiter, sofern keine manuelle Pause aktiv ist.
 4. **Speicher und Diagnose** zeigt Cache-Verbrauch, PostgreSQL- und Meilisearch-Zähler, fehlende Bildverweise und letzte API-Laufzeiten. Unter **Bibliothek → Metadaten prüfen** lassen sich einzelne Szenen ohne Thumbnail oder Trickplay finden.
+
+### Tags finden
+
+Die Tag-Auswahl ignoriert bei der Suche auch Leerzeichen, Bindestriche und Unterstriche. So findet `ballgags` den Tag `Ball Gag`. Nocturne erkennt ein einfaches zusätzliches Plural-s. Vorschläge und Volltextsuche unterstützen die zusammengeschriebene Form für gemeinsame und importierte Tags. Private Namen bleiben außerhalb des gemeinsamen Suchindex. Wähle den Tag für eine genaue Filterung nach ID. Der Backend-Neustart baut den Index automatisch neu auf.

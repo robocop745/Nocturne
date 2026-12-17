@@ -11,6 +11,7 @@ import (
 )
 
 type Config struct {
+	PreviewCUDA                                           bool
 	PreviewWorkers                                        int
 	CacheMax, CacheReserve                                int64
 	Trusted                                               []netip.Prefix
@@ -39,6 +40,13 @@ func Load() (Config, error) {
 			n = v
 		}
 		*option.value = n << 20
+	}
+	switch os.Getenv("TRICKPLAY_HWACCEL") {
+	case "", "cpu":
+	case "cuda":
+		c.PreviewCUDA = true
+	default:
+		return c, errors.New("invalid TRICKPLAY_HWACCEL")
 	}
 	c.PreviewWorkers = 1
 	if raw := os.Getenv("TRICKPLAY_WORKERS"); raw != "" {
