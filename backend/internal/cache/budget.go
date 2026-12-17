@@ -13,11 +13,11 @@ import (
 var ErrFull = errors.New("media cache limit or disk reserve reached")
 
 type Budget struct {
-	Root            string
-	Max, Reserve    int64
-	mu              sync.Mutex
-	initialized     bool
-	persistent, hls int64
+	Root                  string
+	Max, Reserve          int64
+	mu                    sync.Mutex
+	initialized           bool
+	persistent, hls, cuda int64
 }
 
 func usage(root string) (int64, error) {
@@ -53,6 +53,11 @@ func (b *Budget) Check(refreshHLS bool) error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	// Driver writes bypass Publish. An inaccessible optional CUDA cache
+	// must not prevent CPU transcoding or thumbnail generation.
+	if !b.initialized || refreshHLS {
+		b.refreshCUDA()
+	}
 	if !b.initialized {
 		var total int64
 		for _, dir := range []string{"images", "trickplay"} {
@@ -80,7 +85,7 @@ func (b *Budget) check(delta int64) error {
 	if err := syscall.Statfs(b.Root, &st); err != nil {
 		return err
 	}
-	if int64(st.Bavail)*st.Bsize <= b.Reserve || b.persistent+b.hls+delta >= b.Max {
+	if int64(st.Bavail)*st.Bsize <= b.Reserve || b.persistent+b.hls+b.cuda+delta >= b.Max {
 		return ErrFull
 	}
 	return nil
@@ -114,6 +119,12 @@ func (b *Budget) Publish(tmp, target string) error {
 	return nil
 }
 
+func (b *Budget) refreshCUDA() {
+	if n, err := usage(filepath.Join(b.Root, "cuda")); err == nil {
+		b.cuda = n
+	}
+}
+
 func (b *Budget) Stats() map[string]int64 {
 	if b == nil {
 		return nil
@@ -123,5 +134,6 @@ func (b *Budget) Stats() map[string]int64 {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return map[string]int64{"used": b.persistent + b.hls, "hls": b.hls, "max": b.Max}
+	b.refreshCUDA()
+	return map[string]int64{"used": b.persistent + b.hls + b.cuda, "cuda": b.cuda, "hls": b.hls, "max": b.Max}
 }

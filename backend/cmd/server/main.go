@@ -18,6 +18,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if c.Hardware != "cpu" || c.PreviewCUDA {
+		if err := prepareCUDA(os.Getenv("CUDA_CACHE_PATH")); err != nil {
+			log.Printf("CUDA cache unavailable, continuing without disk cache: %v", err)
+			os.Setenv("CUDA_CACHE_DISABLE", "1")
+		}
+	}
 	pool, err := db.Open(c)
 	if err != nil {
 		log.Fatal(err)
@@ -38,4 +44,20 @@ func main() {
 	if err := srv.Shutdown(timeout); err != nil {
 		log.Print(err)
 	}
+}
+
+// Called after the container drops privileges, before any FFmpeg probes.
+func prepareCUDA(dir string) error {
+	if dir == "" || os.Getenv("CUDA_CACHE_DISABLE") == "1" {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".write-test-")
+	if err != nil {
+		return err
+	}
+	f.Close()
+	return os.Remove(f.Name())
 }

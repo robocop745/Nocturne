@@ -197,3 +197,10 @@ func Keyframe(ctx context.Context, root, path string, at float64) float64 {
 	}
 	return 0
 }
+
+// WarmCUDA compiles the scaling kernels on a synthetic frame without opening media.
+func WarmCUDA(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-init_hw_device", "cuda=gpu:0", "-filter_hw_device", "gpu", "-f", "lavfi", "-i", "color=size=1920x1080", "-vf", "format=nv12,hwupload,scale_cuda=-2:720:format=nv12,hwdownload,format=nv12", "-frames:v", "1", "-f", "null", "-").Run()
+}

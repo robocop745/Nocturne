@@ -116,6 +116,8 @@ Titel, Beschreibungen und Zuordnungen liegen in Nocturne. Die Originale unter `/
 | `TRUSTED_PROXIES` | Compose vertraut Loopback und der Frontend-IP `172.30.96.3/32`. Nur konkrete Proxy-CIDRs ergänzen. Das Subnetz `172.30.96.0/28` muss frei sein |
 | `REQUIRE_2FA_FOR_ADMINS`, `REQUIRE_2FA_ALL` | Beide `false`. Mit `true` die Einrichtung beim Login erzwingen |
 | `TRANSCODER_HWACCEL` | `cpu` verwendet libx264. `auto` oder `nvenc` prüft NVIDIA mit einem Test-Encode und fällt bei fehlendem GPU-Zugriff auf CPU zurück |
+| `CUDA_WARMUP` | Optional `true` für einen synthetischen Test der CUDA-Skalierung im Hintergrund bei aktivem NVENC. Standard `false` |
+| `CUDA_CACHE_DISABLE` | Standard `0`. Das Image speichert kompilierte GPU-Kernel unter `CUDA_CACHE_PATH=/appdata/cache/cuda`. Mit `1` entfallen Treiber-Cache und Vorwärmen. |
 | `NVIDIA_VISIBLE_DEVICES` | Nur für das optionale NVIDIA-Overlay. GPU-UUID aus `nvidia-smi -L` |
 
 ### Medien prüfen und Wiedergabe begrenzen
@@ -167,7 +169,7 @@ Die Detailseite und die Galerie starten keine Videokonvertierung. Erst Abspielen
 |---|---:|---|
 | `TRICKPLAY_HWACCEL` | cpu | Schlüsselbilder auf CPU oder mit `cuda` auf NVIDIA dekodieren. Bei Problemen übernimmt die CPU. |
 | `TRICKPLAY_WORKERS` | 1 | Anzahl paralleler Vorschauprozesse von 1 bis 4 |
-| `CACHE_MAX_MIB` | 51200 | Gemeinsames Budget für HLS, Bilder und Trickplay in MiB |
+| `CACHE_MAX_MIB` | 51200 | Gemeinsames Budget für HLS, Bilder, CUDA und Trickplay in MiB |
 | `CACHE_MIN_FREE_MIB` | 2048 | Mindestreserve auf dem Cache-Dateisystem in MiB |
 
 Bei Erreichen einer Grenze stoppt Nocturne alle HLS-Sitzungen und räumt deren Segmente auf. Direct Play funktioniert weiter. Bei HTTP 507 Platz schaffen oder Budget prüfen. Vorhandene Vorschaubilder bleiben erhalten. Die sekündliche HLS-Prüfung erlaubt kurzfristige Überschreitungen durch FFmpeg und temporäre Dateien. Für eine harte Grenze eine Dateisystemquota verwenden. Nach externer Cache-Bereinigung das Backend neu starten.

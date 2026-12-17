@@ -35,6 +35,7 @@
   <Config Name="CACHE_MAX_MIB" Target="CACHE_MAX_MIB" Default="51200" Mode="" Description="Gesamtbudget für Bilder, Trickplay und HLS in MiB." Type="Variable" Display="always" Required="true" Mask="false">51200</Config>
   <Config Name="CACHE_MIN_FREE_MIB" Target="CACHE_MIN_FREE_MIB" Default="2048" Mode="" Description="Mindestens freier Platz auf dem Cache-Volume in MiB." Type="Variable" Display="always" Required="true" Mask="false">2048</Config>
   <Config Name="TRANSCODER_HWACCEL" Target="TRANSCODER_HWACCEL" Default="cpu" Mode="" Description="cpu, auto oder nvenc. Für NVIDIA zusätzlich --runtime=nvidia in Extra Parameters ergänzen." Type="Variable" Display="always" Required="true" Mask="false">cpu</Config>
+  <Config Name="CUDA_WARMUP" Target="CUDA_WARMUP" Default="false" Mode="" Description="Bei aktivem NVENC den CUDA-Skalierer nach dem Start im Hintergrund vorwärmen." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
   <Config Name="NVIDIA_VISIBLE_DEVICES" Target="NVIDIA_VISIBLE_DEVICES" Default="void" Mode="" Description="Für NVIDIA die GPU-UUID aus nvidia-smi -L verwenden. Sonst void belassen." Type="Variable" Display="always" Required="true" Mask="false">void</Config>
   <Config Name="NVIDIA_DRIVER_CAPABILITIES" Target="NVIDIA_DRIVER_CAPABILITIES" Default="compute,video,utility" Mode="" Description="Treiberfunktionen für NVIDIA-Transcoding." Type="Variable" Display="always" Required="true" Mask="false">compute,video,utility</Config>
 </Container>

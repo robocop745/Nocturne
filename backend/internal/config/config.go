@@ -11,7 +11,7 @@ import (
 )
 
 type Config struct {
-	PreviewCUDA                                           bool
+	PreviewCUDA, CUDAWarmup                               bool
 	PreviewWorkers                                        int
 	CacheMax, CacheReserve                                int64
 	Trusted                                               []netip.Prefix
@@ -84,7 +84,7 @@ func Load() (Config, error) {
 			c.Trusted = append(c.Trusted, p.Masked())
 		}
 	}
-	for name, target := range map[string]*bool{"REQUIRE_2FA_ALL": &c.RequireAll, "REQUIRE_2FA_FOR_ADMINS": &c.RequireAdmins} {
+	for name, target := range map[string]*bool{"CUDA_WARMUP": &c.CUDAWarmup, "REQUIRE_2FA_ALL": &c.RequireAll, "REQUIRE_2FA_FOR_ADMINS": &c.RequireAdmins} {
 		if v := os.Getenv(name); v != "" {
 			b, e := strconv.ParseBool(v)
 			if e != nil {

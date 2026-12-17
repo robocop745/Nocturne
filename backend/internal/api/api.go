@@ -22,6 +22,7 @@ import (
 	"nocturne/internal/streaming"
 	"nocturne/internal/trickplay"
 	"nocturne/internal/whisparr"
+	"os"
 	"sync"
 	"time"
 )
@@ -63,6 +64,15 @@ func New(ctx context.Context, db *sql.DB, c config.Config) http.Handler {
 	gpu := streaming.Probe(ctx, c.Hardware)
 	log.Printf("transcoder mode=%s NVENC available=%t", c.Hardware, gpu)
 	s.budget = &cache.Budget{Root: "/appdata/cache", Max: c.CacheMax, Reserve: c.CacheReserve}
+	if gpu && c.CUDAWarmup && os.Getenv("CUDA_CACHE_DISABLE") != "1" {
+		go func() {
+			if err := streaming.WarmCUDA(ctx); err != nil {
+				log.Printf("CUDA scale warmup failed: %v", err)
+			} else {
+				log.Print("CUDA scale warmup completed")
+			}
+		}()
+	}
 	s.streams = streaming.New(ctx, "/media", "/appdata/cache/transcode", gpu, 3*time.Minute, s.budget)
 	s.previews = trickplay.Start(ctx, db, "/media", "/appdata/cache/trickplay", s.budget, c.PreviewWorkers, c.PreviewCUDA)
 	r := chi.NewRouter()

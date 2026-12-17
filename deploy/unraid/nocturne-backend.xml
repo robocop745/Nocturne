@@ -32,6 +32,7 @@
   <Config Name="CACHE_MAX_MIB" Target="CACHE_MAX_MIB" Default="51200" Mode="" Description="Gemeinsames Cache-Budget in MiB" Type="Variable" Display="always" Required="true" Mask="false">51200</Config>
   <Config Name="CACHE_MIN_FREE_MIB" Target="CACHE_MIN_FREE_MIB" Default="2048" Mode="" Description="Freier Speicher auf dem Cache-Volume in MiB" Type="Variable" Display="always" Required="true" Mask="false">2048</Config>
   <Config Name="TRANSCODER_HWACCEL" Target="TRANSCODER_HWACCEL" Default="cpu" Mode="" Description="auto, nvenc oder cpu" Type="Variable" Display="always" Required="true" Mask="false">cpu</Config>
+  <Config Name="CUDA_WARMUP" Target="CUDA_WARMUP" Default="false" Mode="" Description="Bei aktivem NVENC den CUDA-Skalierer nach dem Start im Hintergrund vorwärmen." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
   <Config Name="NVIDIA_VISIBLE_DEVICES" Target="NVIDIA_VISIBLE_DEVICES" Default="void" Mode="" Description="GPU-UUID mit NVIDIA Runtime" Type="Variable" Display="always" Required="true" Mask="false">void</Config>
   <Config Name="NVIDIA_DRIVER_CAPABILITIES" Target="NVIDIA_DRIVER_CAPABILITIES" Default="compute,video,utility" Mode="" Description="" Type="Variable" Display="always" Required="true" Mask="false">compute,video,utility</Config>
 </Container>
