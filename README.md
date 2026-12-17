@@ -2,6 +2,8 @@
 
 Nocturne ist eine selbst gehostete Streaming- und Fotogalerie-Plattform für **Whisparr v3 (Eros)** und StashDB-Metadaten. Wie bei Jellyfin oder Plex greifen mehrere Benutzer über den Browser auf eine gemeinsame Mediathek zu. Whisparr liefert den Katalog, Nocturne liest die zugehörigen Medien direkt vom Datenträger. Die Anwendung besteht aus Go und SvelteKit mit TypeScript, PostgreSQL 17 und Meilisearch. PHP ist nicht erforderlich.
 
+[Phase 8 im Betrieb](PHASE-8.md) erläutert die Änderungen an Bibliothek, Foto-Scan und Player sowie die Messwerte für CUDA und Trickplay auf Unraid.
+
 ## Was kann Nocturne?
 
 - **Bibliothek und Suche** – Szenen nach Performern, Studios, Kategorien und Auflösung durchsuchen. Tags einschließen oder ausschließen und über AND oder OR kombinieren. Facetten zeigen die Trefferzahlen.
@@ -182,6 +184,12 @@ Vor dem Update die PostgreSQL-Datenbank sichern. Backend und Frontend aus demsel
 2. Unter **Meldungen** nach der Reparatur einer Datei den einzelnen Film erneut abrufen. Ein normaler Bibliotheksscan prüft weiterhin die Whisparr-Metadaten. Ab der ersten erfassten Dateiversion spart er bei unveränderten Dateien die Videoanalyse und bei vorhandenem Thumbnail auch die Bildkonvertierung.
 3. **Trickplay** kann pausiert und nach einem Neustart fortgesetzt werden. Die optionale Backend-Variable `TRICKPLAY_WORKERS` erlaubt 1 bis 4 parallele Prozesse. Mit 1 beginnen. Beim Update prüft die Warteschlange alle bestehenden Videos. Gültige Sprites bleiben erhalten. Die geschätzte Restzeit kann anfangs stark schwanken. Die Wartung zeigt den Fortschritt seit dem Backend-Start, die Restzeit in Tagen, Stunden und Minuten und das zuletzt verwendete Verfahren. Während einer Wiedergabe pausiert die Vorschauerstellung automatisch. Sie läuft etwa 20–30 Sekunden nach dem letzten Wiedergabesignal weiter, sofern keine manuelle Pause aktiv ist.
 4. **Speicher und Diagnose** zeigt Cache-Verbrauch, PostgreSQL- und Meilisearch-Zähler, fehlende Bildverweise und letzte API-Laufzeiten. Unter **Bibliothek → Metadaten prüfen** lassen sich einzelne Szenen ohne Thumbnail oder Trickplay finden.
+
+### Muss Trickplay nach jedem Scan neu erstellt werden?
+
+**Im Normalfall genügt ein Durchlauf pro Videoversion.** Nach dem Erstlauf erzeugt Nocturne vor allem Vorschauen für neu importierte Videos. Bei einem erneuten Import oder beim Abspielen kann eine bekannte Szene wieder zur Prüfung anstehen. Sind WebP und VTT für dieselbe Szenen-ID, denselben Pfad, dieselbe Dateigröße und Änderungszeit vorhanden und nicht leer, überspringt Nocturne die Berechnung.
+
+Lass `/appdata/cache/trickplay` dauerhaft eingebunden. Ein Neustart setzt den Fortschrittszähler zurück, die gespeicherten Vorschauen und offenen Aufträge bleiben bei persistenten Volumes erhalten. Auch beim Wechsel der Worker-Anzahl oder von CPU auf CUDA bleiben vorhandene Vorschauen gültig. [Details zu Reparatur und Warteschlange](PHASE-8.md#trickplay-im-alltag)
 
 ### Bibliothek während des Foto-Scans
 
