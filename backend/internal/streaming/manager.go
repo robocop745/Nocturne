@@ -199,13 +199,22 @@ func (m *Manager) run(ctx context.Context, j *job, s Source, q string, offset fl
 		cmd := exec.CommandContext(ctx, "ffmpeg", encodeArgs(q, encoder, offset, trc, s.Mbps, hevc)...)
 		cmd.Dir = dir
 		cmd.ExtraFiles = []*os.File{f}
+		// Keep diagnostics bounded. Do not copy arbitrary metadata or URLs to logs.
+		var diag ffmpegDiagnostic
+		cmd.Stderr = &diag
 		e = cmd.Start()
 		f.Close()
 		if e != nil {
 			continue
 		}
 		exit := make(chan error, 1)
-		go func() { exit <- cmd.Wait() }()
+		go func() {
+			err := cmd.Wait()
+			if err != nil && ctx.Err() == nil {
+				log.Printf("ffmpeg scene=%d quality=%s encoder=%s exit=%v reason=%s", s.ID, q, encoder, err, diag.reason())
+			}
+			exit <- err
+		}()
 		tick := time.NewTicker(60 * time.Millisecond)
 		for {
 			var finished bool
@@ -374,4 +383,20 @@ func (m *Manager) watchStorage() {
 			}
 		}
 	}
+}
+
+type ffmpegDiagnostic []byte
+
+func (d *ffmpegDiagnostic) Write(p []byte) (int, error) {
+	*d = append(*d, p[:min(len(p), 4096-len(*d))]...)
+	return len(p), nil
+}
+func (d ffmpegDiagnostic) reason() string {
+	msg := strings.ToLower(string(d))
+	for _, reason := range []string{"no space left", "permission denied", "invalid data", "unknown encoder", "error initializing", "unsupported", "not divisible", "no such filter", "failed to configure", "invalid argument", "cannot load", "error while decoding"} {
+		if strings.Contains(msg, reason) {
+			return reason
+		}
+	}
+	return "encoder failed"
 }

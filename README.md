@@ -169,3 +169,12 @@ Die Detailseite und die Galerie starten keine Videokonvertierung. Erst Abspielen
 | `CACHE_MIN_FREE_MIB` | 2048 | Mindestreserve auf dem Cache-Dateisystem in MiB |
 
 Bei Erreichen einer Grenze stoppt Nocturne alle HLS-Sitzungen und räumt deren Segmente auf. Direct Play funktioniert weiter. Bei HTTP 507 Platz schaffen oder Budget prüfen. Vorhandene Vorschaubilder bleiben erhalten. Die sekündliche HLS-Prüfung erlaubt kurzfristige Überschreitungen durch FFmpeg und temporäre Dateien. Für eine harte Grenze eine Dateisystemquota verwenden. Nach externer Cache-Bereinigung das Backend neu starten.
+
+### Update auf Phase 8
+
+Vor dem Update die PostgreSQL-Datenbank sichern. Backend und Frontend aus demselben Stand bauen und die beiden Container mit ihren bisherigen Volumes neu erstellen. Die Migrationen laufen beim Backend-Start. PostgreSQL und Meilisearch behalten ihre Daten. Ein manueller Reindex ist für dieses Update nicht erforderlich.
+
+1. Unter **Administration → System → Wartung** den **Foto-Scan starten**. Er liest Sidecars bestehender Whisparr-Szenen im Bibliothekspfad ohne erneuten Whisparr-Abruf oder Videoanalyse ein. Für relative Links müssen Bibliothek und Ziele im selben schreibgeschützten `/media`-Mount erreichbar sein. Absolute Links und Ziele außerhalb des Mounts sind gesperrt.
+2. Unter **Meldungen** nach der Reparatur einer Datei den einzelnen Film erneut abrufen. Ein normaler Bibliotheksscan prüft weiterhin die Whisparr-Metadaten. Ab der ersten erfassten Dateiversion spart er bei unveränderten Dateien die Videoanalyse und bei vorhandenem Thumbnail auch die Bildkonvertierung.
+3. **Trickplay** kann pausiert und nach einem Neustart fortgesetzt werden. Die optionale Backend-Variable `TRICKPLAY_WORKERS` erlaubt 1 bis 4 parallele Prozesse. Mit 1 beginnen. Beim Update prüft die Warteschlange alle bestehenden Videos. Gültige Sprites bleiben erhalten. Die geschätzte Restzeit kann anfangs stark schwanken.
+4. **Speicher und Diagnose** zeigt Cache-Verbrauch, PostgreSQL- und Meilisearch-Zähler, fehlende Bildverweise und letzte API-Laufzeiten. Unter **Bibliothek → Metadaten prüfen** lassen sich einzelne Szenen ohne Thumbnail oder Trickplay finden.

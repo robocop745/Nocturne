@@ -108,7 +108,7 @@ func (w *Worker) inventory(ctx context.Context) error {
 				return nil
 			}
 			// Whisparr can import relative video links that resolve inside /media.
-			if d.Type()&fs.ModeSymlink != 0 && scanner.IsVideo(path) {
+			if d.Type()&fs.ModeSymlink != 0 && (scanner.IsVideo(path) || scanner.IsImage(path)) {
 				if target, err := root.Stat(name); err == nil && target.Mode().IsRegular() {
 					return nil
 				}
@@ -127,6 +127,12 @@ func (w *Worker) inventory(ctx context.Context) error {
 		return err
 	}
 	for path := range known {
+		// WalkDir skips linked directories. Recheck known photo paths inside the mount.
+		if scanner.IsImage(path) {
+			if st, e := root.Stat(strings.TrimPrefix(path, "/media/")); e == nil && st.Mode().IsRegular() {
+				continue
+			}
+		}
 		if err := report(path, "missing"); err != nil {
 			return err
 		}

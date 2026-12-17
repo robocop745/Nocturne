@@ -8,35 +8,72 @@ import (
 	"net/http"
 	"nocturne/internal/search"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 )
 
 type obj = map[string]any
+type directoryKey struct {
+	uid, revision int64
+	kind          string
+}
+
 type entity struct {
-	ID      int64    `json:"id"`
-	Name    string   `json:"name"`
-	Count   int      `json:"count"`
-	Image   string   `json:"image,omitempty"`
-	Source  string   `json:"source,omitempty"`
-	Parent  int64    `json:"parent_id,omitempty"`
-	Aliases []string `json:"aliases,omitempty"`
-	Gender  string   `json:"gender,omitempty"`
+	hasImage bool
+	ID       int64    `json:"id"`
+	Name     string   `json:"name"`
+	Count    int      `json:"count"`
+	Image    string   `json:"image,omitempty"`
+	Source   string   `json:"source,omitempty"`
+	Parent   int64    `json:"parent_id,omitempty"`
+	Aliases  []string `json:"aliases,omitempty"`
+	Gender   string   `json:"gender,omitempty"`
 }
 type catalog struct {
-	s      *server
-	k      signingKey
-	r      *http.Request
-	uid    int64
-	images string
+	s        *server
+	k        signingKey
+	r        *http.Request
+	uid      int64
+	images   string
+	revision int64
 }
 
 func (c catalog) entities(kind string) ([]entity, error) {
+	// Cache only unsigned rows. Each request gets fresh session-bound URLs
+	// and an independent count slice for the current Meilisearch facets.
+	key := directoryKey{c.uid, c.revision, kind}
+	c.s.mu.Lock()
+	list, hit := c.s.directories[key]
+	c.s.mu.Unlock()
+	if !hit {
+		var err error
+		list, err = c.queryEntities(kind)
+		if err != nil {
+			return nil, err
+		}
+		c.s.mu.Lock()
+		if c.s.directories == nil || len(c.s.directories) >= 24 {
+			c.s.directories = make(map[directoryKey][]entity)
+		}
+		c.s.directories[key] = list
+		c.s.mu.Unlock()
+	}
+	result := slices.Clone(list)
+	for i, v := range result {
+		if v.hasImage {
+			result[i].Image = c.k.url(c.r, strings.TrimSuffix(kind, "s"), v.ID)
+		}
+	}
+	return result, nil
+}
+
+func (c catalog) queryEntities(kind string) ([]entity, error) {
 	q := map[string]string{
-		"performers": `SELECT p.id,p.name,count(*),p.image IS NOT NULL,'',0,p.aliases,coalesce(p.gender,'') FROM performers p JOIN scene_performers x ON x.performer_id=p.id WHERE visible_scene($1,x.scene_id) GROUP BY p.id`,
-		"studios":    `SELECT p.id,p.name,count(*),p.image IS NOT NULL,'',coalesce(p.parent_id,0),'[]','' FROM studios p JOIN studios sub ON sub.id=p.id OR sub.parent_id=p.id JOIN scenes s ON s.studio_id=sub.id WHERE visible_scene($1,s.id) GROUP BY p.id`,
-		"tags":       `SELECT t.id,t.name,count(*),false,t.source,0,'[]','' FROM tags t JOIN effective_tags x ON x.tag_id=t.id WHERE (t.owner_id IS NULL OR t.owner_id=$1) AND visible_scene($1,x.scene_id) GROUP BY t.id`,
+		"performers": `SELECT p.id,p.name,count(*),p.image IS NOT NULL,'',0,p.aliases,coalesce(p.gender,'') FROM performers p JOIN scene_performers x ON x.performer_id=p.id WHERE x.scene_id IN (SELECT scene_id FROM visible_ids($1)) GROUP BY p.id`,
+		"studios":    `SELECT p.id,p.name,count(*),p.image IS NOT NULL,'',coalesce(p.parent_id,0),'[]','' FROM studios p JOIN studios sub ON sub.id=p.id OR sub.parent_id=p.id JOIN scenes s ON s.studio_id=sub.id WHERE s.id IN (SELECT scene_id FROM visible_ids($1)) GROUP BY p.id`,
+		"tags":       `SELECT t.id,t.name,count(*),false,t.source,0,'[]','' FROM tags t JOIN effective_tags x ON x.tag_id=t.id WHERE (t.owner_id IS NULL OR t.owner_id=$1) AND x.scene_id IN (SELECT scene_id FROM visible_ids($1)) GROUP BY t.id`,
 	}[kind]
 	rows, e := c.s.db.QueryContext(c.r.Context(), q+" ORDER BY 2,1", c.uid)
 	if e != nil {
@@ -46,17 +83,15 @@ func (c catalog) entities(kind string) ([]entity, error) {
 	list := []entity{}
 	for rows.Next() {
 		var v entity
-		var photo bool
+
 		var aliases []byte
-		if e = rows.Scan(&v.ID, &v.Name, &v.Count, &photo, &v.Source, &v.Parent, &aliases, &v.Gender); e != nil {
+		if e = rows.Scan(&v.ID, &v.Name, &v.Count, &v.hasImage, &v.Source, &v.Parent, &aliases, &v.Gender); e != nil {
 			return nil, e
 		}
 		if e = json.Unmarshal(aliases, &v.Aliases); e != nil {
 			return nil, e
 		}
-		if photo {
-			v.Image = c.k.url(c.r, strings.TrimSuffix(kind, "s"), v.ID)
-		}
+
 		list = append(list, v)
 	}
 	return list, rows.Err()
@@ -85,7 +120,7 @@ func (c catalog) cards(kind string, id int64, ids []int64) ([]obj, error) {
  'has_pictures',s.has_pictures,'picture_count',s.picture_count,'progress_seconds',coalesce(i.progress_seconds,0),'favorite',coalesce(i.favorite,false),'rating',i.rating,
  'studio',CASE WHEN st.id IS NOT NULL THEN jsonb_build_object('id',st.id,'name',st.name) END,
  'performers',coalesce((SELECT jsonb_agg(jsonb_build_object('id',p.id,'name',p.name) ORDER BY p.name) FROM performers p JOIN scene_performers sp ON sp.performer_id=p.id WHERE sp.scene_id=s.id),'[]')))
- FROM scenes s LEFT JOIN studios st ON st.id=s.studio_id LEFT JOIN user_scene_interactions i ON i.scene_id=s.id AND i.user_id=$1 WHERE visible_scene($1,s.id)`+suffix, args...)
+ FROM scenes s LEFT JOIN studios st ON st.id=s.studio_id LEFT JOIN user_scene_interactions i ON i.scene_id=s.id AND i.user_id=$1 WHERE s.id IN (SELECT scene_id FROM visible_ids($1))`+suffix, args...)
 	if e != nil {
 		return nil, e
 	}
@@ -193,7 +228,7 @@ func (c catalog) find(suggest bool) (any, error) {
 	rows, e := c.s.db.QueryContext(ctx, `SELECT s.id,
  CASE $4::text WHEN 'thumbnail' THEN coalesce(s.poster,'') WHEN 'trickplay' THEN s.path ELSE '' END
  FROM scenes s LEFT JOIN user_scene_interactions i ON i.scene_id=s.id AND i.user_id=$1
- WHERE visible_scene($1,s.id) AND (NOT $5 OR s.manual) AND (NOT s.photo_only OR $4 <> 'trickplay') AND (NOT $2 OR i.favorite) AND (NOT $3 OR coalesce(i.watch_count,0)=0)
+ WHERE s.id IN (SELECT scene_id FROM visible_ids($1)) AND (NOT $5 OR s.manual) AND (NOT s.photo_only OR $4 <> 'trickplay') AND (NOT $2 OR i.favorite) AND (NOT $3 OR coalesce(i.watch_count,0)=0)
  AND ($4 <> 'performers' OR NOT EXISTS (SELECT FROM scene_performers sp WHERE sp.scene_id=s.id))
  AND ($4 <> 'tags' OR NOT EXISTS (SELECT FROM scene_tags st JOIN tags t ON t.id=st.tag_id WHERE st.scene_id=s.id AND t.source IN ('stashdb','whisparr')))`, c.uid, f.Favorite, f.Unseen, f.Missing, f.Manual)
 	if e != nil {
@@ -301,7 +336,7 @@ func (s *server) catalogRoutes(router chi.Router, k signingKey, images string) {
 				w.WriteHeader(401)
 				return
 			}
-			c := catalog{s, k, r, u.ID, images}
+			c := catalog{s: s, k: k, r: r, uid: u.ID, images: images}
 			var id int64
 			if raw := chi.URLParam(r, "id"); raw != "" {
 				id, e = strconv.ParseInt(raw, 10, 64)
@@ -315,6 +350,7 @@ func (s *server) catalogRoutes(router chi.Router, k signingKey, images string) {
 				if e != nil {
 					break
 				}
+				c.revision = rev
 				var data any
 				switch route {
 				case "home":

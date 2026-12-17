@@ -124,6 +124,12 @@
     video.removeAttribute('src');
     video.load();
     try {
+      const native = !!video.canPlayType('application/vnd.apple.mpegurl');
+      const apple =
+        /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ||
+        (/Safari/.test(navigator.userAgent) &&
+          !/Chrome|Chromium|Android/.test(navigator.userAgent));
       const stream = await api<Stream>(
         'scenes/' +
           scene.id +
@@ -135,6 +141,7 @@
           client +
           (matchMedia('(pointer:coarse)').matches ? '&mobile=1' : '') +
           (!disableHEVC &&
+          apple &&
           video.canPlayType('application/vnd.apple.mpegurl') &&
           video.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"')
             ? '&hevc=1'
@@ -170,20 +177,29 @@
         },
         { once: true, signal },
       );
-      if (
-        mode === 'direct' ||
-        video.canPlayType('application/vnd.apple.mpegurl')
-      ) {
+      // Chromium may advertise native HLS but reject a growing fMP4 event playlist.
+      if (mode === 'direct' || (apple && native)) {
         video.src = url.href;
       } else {
         const { default: Hls } = await import('hls.js');
         if (signal.aborted) return;
-        if (!Hls.isSupported())
+        if (!Hls.isSupported()) {
+          if (native) {
+            video.src = url.href;
+            return;
+          }
           throw new Error(tr('HLS wird von diesem Browser nicht unterstützt.'));
+        }
         engine = new Hls({ startPosition: Math.max(0, at - offset) });
         engine.on(Hls.Events.ERROR, (_, data) => {
           if (data.fatal && !signal.aborted) {
-            failure = tr('Stream unterbrochen.');
+            console.warn('HLS', data.type, data.details, data.response?.code);
+            if (codec === 'hevc' && !disableHEVC) {
+              disableHEVC = true;
+              void load(current, autoplay);
+              return;
+            }
+            failure = tr('Stream unterbrochen.') + ' (' + data.details + ')';
             loading = false;
           }
         });
@@ -325,7 +341,7 @@
       if (res.status === 202 && attempts < 90 && !controller.signal.aborted) {
         retry = setTimeout(
           () => void fetchPreview(url, attempts + 1).catch(() => {}),
-          3000,
+          Math.min(60000, 3000 * 2 ** attempts),
         );
       } else if (res.status === 200) sprites = cues(await res.text(), res.url);
     }
@@ -394,7 +410,12 @@
           void load(current, loading ? resumePlayback : playing);
           return;
         }
-        failure = tr('Video kann nicht geladen werden.');
+        console.warn('MediaError', video.error?.code, mode, quality);
+        failure =
+          tr('Video kann nicht geladen werden.') +
+          ' (' +
+          (video.error?.code ?? '?') +
+          ')';
         loading = false;
       }
     }}

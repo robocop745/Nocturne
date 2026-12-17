@@ -43,6 +43,7 @@ func (s *server) registerImport(router chi.Router, vault *crypto.Vault) {
 	s.photoRoutes(router, worker)
 }
 func (s *server) importRoutes(router chi.Router, worker *whisparr.Worker) {
+	s.importer = worker
 	router.Route("/api/admin/whisparr", func(a chi.Router) {
 		a.Use(func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

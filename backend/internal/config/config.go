@@ -11,6 +11,7 @@ import (
 )
 
 type Config struct {
+	PreviewWorkers                                        int
 	CacheMax, CacheReserve                                int64
 	Trusted                                               []netip.Prefix
 	RequireAll, RequireAdmins                             bool
@@ -38,6 +39,14 @@ func Load() (Config, error) {
 			n = v
 		}
 		*option.value = n << 20
+	}
+	c.PreviewWorkers = 1
+	if raw := os.Getenv("TRICKPLAY_WORKERS"); raw != "" {
+		n, e := strconv.Atoi(raw)
+		if e != nil || n < 1 || n > 4 {
+			return c, errors.New("invalid TRICKPLAY_WORKERS")
+		}
+		c.PreviewWorkers = n
 	}
 	c.Hardware = os.Getenv("TRANSCODER_HWACCEL")
 	switch c.Hardware {

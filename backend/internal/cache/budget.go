@@ -113,3 +113,15 @@ func (b *Budget) Publish(tmp, target string) error {
 	b.persistent += delta
 	return nil
 }
+
+func (b *Budget) Stats() map[string]int64 {
+	if b == nil {
+		return nil
+	}
+	if err := b.Check(false); err != nil && !errors.Is(err, ErrFull) {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return map[string]int64{"used": b.persistent + b.hls, "hls": b.hls, "max": b.Max}
+}

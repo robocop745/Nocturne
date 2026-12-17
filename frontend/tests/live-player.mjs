@@ -26,6 +26,12 @@ try {
     if (r.status() >= 400) errors.push([r.status(), new URL(r.url()).pathname]);
   });
   page.setDefaultTimeout(15000);
+  await page.addInitScript(() => {
+    const canPlay = HTMLMediaElement.prototype.canPlayType;
+    HTMLMediaElement.prototype.canPlayType = function(type) {
+      return type === 'application/vnd.apple.mpegurl' ? 'maybe' : canPlay.call(this,type);
+    };
+  });
   await page.goto(origin + process.argv[2]);
   const video = page.locator('video');
   await page.locator('.surface').click();
@@ -41,6 +47,7 @@ try {
   await page.waitForFunction(
     () => document.querySelector('video')?.videoHeight === 480,
   );
+  assert.ok(await video.evaluate(v=>v.currentSrc.startsWith('blob:')));
   await page.locator('h1').click();
   const sought = page.waitForResponse((r) =>
     r.url().includes('offset_seconds=10.000'),

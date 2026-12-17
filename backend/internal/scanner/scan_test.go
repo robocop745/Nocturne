@@ -1,6 +1,8 @@
 package scanner
 
 import (
+	"image"
+	"image/jpeg"
 	"nocturne/internal/imaging"
 	"os"
 	"testing"
@@ -59,15 +61,77 @@ func TestOpenNestedImage(t *testing.T) {
 	if e := os.Symlink("Set 2", base+"/Pictures/link"); e != nil {
 		t.Fatal(e)
 	}
-	f, e := OpenImage(base, "/media/Pictures/Set 2/01.JPG")
+	if err := os.Symlink("../../outside", base+"/Pictures/escape"); err != nil {
+		t.Fatal(err)
+	}
+	f, e := OpenImage(base, "/media/Pictures/link/01.JPG")
 	if e != nil {
 		t.Fatal(e)
 	}
 	f.Close()
-	for _, path := range []string{"/media/Pictures/Set 2/../Set 2/01.JPG", "/media/Pictures/link/01.JPG", "/media2/Pictures/Set 2/01.JPG", "/media/../../01.JPG"} {
+	for _, path := range []string{"/media/Pictures/Set 2/../Set 2/01.JPG", "/media/Pictures/escape/01.JPG", "/media2/Pictures/Set 2/01.JPG", "/media/../../01.JPG"} {
 		if f, e := OpenImage(base, path); e == nil {
 			f.Close()
 			t.Fatal(path)
 		}
+	}
+}
+
+func TestLinkedPhotos(t *testing.T) {
+	base := t.TempDir()
+	for _, d := range []string{"scene", "source/set"} {
+		if e := os.MkdirAll(base+"/"+d, 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	for name, target := range map[string]string{"scene/pictures": "../source", "source/set/back": "..", "source/set/01.jpg": "../real.jpg", "source/escape.jpg": "../../secret.jpg"} {
+		if err := os.Symlink(target, base+"/"+name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e := os.WriteFile(base+"/scene/movie.mp4", nil, 0600); e != nil {
+		t.Fatal(e)
+	}
+	f, e := os.Create(base + "/source/real.jpg")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = jpeg.Encode(f, image.NewGray(image.Rect(0, 0, 64, 64)), nil); e != nil {
+		t.Fatal(e)
+	}
+	f.Close()
+	m, e := Photos(t.Context(), base, "/media/scene/movie.mp4", imaging.Cache{Dir: t.TempDir()}, nil)
+	if e != nil || len(m.Pictures) != 2 || len(m.Issues) == 0 {
+		t.Fatal(m, e)
+	}
+	for _, p := range m.Pictures {
+		f, e := OpenImage(base, p.Path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		f.Close()
+	}
+}
+
+func TestReuseUnchangedVideo(t *testing.T) {
+	base := t.TempDir()
+	path := base + "/a.mp4"
+	if err := os.WriteFile(path, []byte("not video"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cached := Info{Fingerprint: fingerprint("/media/a.mp4", st), Duration: 8, Video: "h264"}
+	got, e := ScanCached(t.Context(), base, "/media/a.mp4", imaging.Cache{}, cached)
+	if e != nil || got.Duration != 8 {
+		t.Fatal(got, e)
+	}
+	if err = os.WriteFile(path, []byte("new invalid movie"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, e = ScanCached(t.Context(), base, "/media/a.mp4", imaging.Cache{}, cached); e == nil {
+		t.Fatal("reused stale probe")
 	}
 }

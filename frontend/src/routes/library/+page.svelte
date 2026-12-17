@@ -28,6 +28,18 @@
     { key: 'unseen', name: tr('Ungesehen'), icon: EyeOff },
     { key: 'favorite', name: tr('Favoriten'), icon: Heart },
   ];
+  let terms = $state<Record<string, string>>({}),
+    limits = $state<Record<string, number>>({});
+  let options = $derived.by(() =>
+    Object.fromEntries(
+      groups.map((g) => [
+        g.field,
+        (result.data?.facets[g.field] ?? []).filter((o) =>
+          o.name.toLowerCase().includes((terms[g.key] ?? '').toLowerCase()),
+        ),
+      ]),
+    ),
+  );
   let drawer: HTMLDialogElement;
   let params = $derived(page.url.searchParams);
   let number = $derived(Math.max(1, Number(params.get('page')) || 1));
@@ -104,8 +116,16 @@
       {#if group.key === 'tag'}<p class="muted text-xs my-2">
           {tr('+ Einschließen · − Ausschließen · Neutral')}
         </p>{/if}
+      {#if (result.data?.facets[group.field]?.length ?? 0) > 60}
+        <input
+          type="search"
+          aria-label={group.title + ' · ' + tr('Namen filtern')}
+          placeholder={tr('Namen filtern …')}
+          bind:value={terms[group.key]}
+        />
+      {/if}
       <div class="options">
-        {#each result.data?.facets[group.field] ?? [] as option}
+        {#each options[group.field].slice(0, limits[group.key] ?? 60) as option}
           {@const id = String(option.id)}
           {@const state = selected(group.key, id)}
           <button
@@ -132,6 +152,13 @@
               · {tr('Privat')}{/if}<small>{option.count ?? 0}</small>
           </button>
         {/each}
+        {#if options[group.field].length > (limits[group.key] ?? 60)}
+          <button
+            onclick={() => (limits[group.key] = (limits[group.key] ?? 60) + 60)}
+          >
+            {tr('Mehr anzeigen')}
+          </button>
+        {/if}
       </div>
     </section>
   {/each}

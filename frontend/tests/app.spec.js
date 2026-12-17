@@ -560,3 +560,32 @@ test('admin can validate and persist the library path on mobile', async ({ page 
   await page.reload();
   await expect(input).toHaveValue('/media/Meine Filme');
 });
+
+test('admin monitors photo scan and pauses the preview queue', async ({page})=>{
+  let paused = false;
+  await page.route('**/api/admin/system',r=>r.fulfill({json:{
+    streams:[], operations:{photos:{running:false,total:15,processed:15,failed:1},
+    trickplay:{workers:1,running:0,paused,pending:12,completed:3,failed:0,eta_seconds:80},
+    api_ms:{'/api/search':125}}
+  }}));
+  await page.route('**/api/admin/queue',r=>{
+    paused=r.request().postDataJSON().paused;
+    return r.fulfill({status:204});
+  });
+  await page.goto('/admin');
+  await page.getByText('Trickplay pausieren').click();
+  await expect(page.getByText('Trickplay fortsetzen')).toBeVisible();
+  await expect(page.getByText(/15 \/ 15/)).toBeVisible();
+  await page.getByText('Speicher und Diagnose').click();
+  await expect(page.getByText('/api/search · 125 ms')).toBeVisible();
+});
+
+test('directory uses bounded pages and resets them on filtering',async({page})=>{
+  await page.route('**/api/performers',r=>r.fulfill({json:Array.from({length:65},(_,i)=>({id:i+1,name:'Person '+String(i+1).padStart(2,'0')}))}));
+  await page.goto('/performers');
+  await expect(page.locator('.profiles a')).toHaveCount(60);
+  await page.getByRole('button',{name:'Weiter',exact:true}).click();
+  await expect(page.locator('.profiles a')).toHaveCount(5);
+  await page.getByLabel('Namen filtern').fill('Person 01');
+  await expect(page.locator('.profiles a')).toHaveCount(1);
+});

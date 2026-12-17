@@ -60,7 +60,7 @@ func (s *server) sets(r *http.Request, k signingKey, uid, id int64) ([]photoSet,
 	rows, e := s.db.QueryContext(r.Context(), `SELECT set_id,scene_id,title,id,width,height,total,directory,path,manual,
  CASE WHEN $2::bigint<>0 AND pos=1 THEN coalesce((SELECT json_agg(json_build_object('id',t.id,'name',t.name,'source',t.source) ORDER BY t.name) FROM tags t JOIN set_tags a ON a.tag_id=t.id WHERE a.set_id=ranked.set_id AND (t.owner_id IS NULL OR t.owner_id=$1)),'[]') END FROM (SELECT ps.id AS set_id,s.id AS scene_id,s.title,ps.directory,p.path,ps.manual,p.id,p.width,p.height,ps.added_at,p.ordinal,count(*) OVER(PARTITION BY ps.id) AS total,row_number() OVER(PARTITION BY ps.id ORDER BY p.ordinal,p.id) AS pos
  FROM picture_sets ps JOIN scenes s ON s.id=ps.scene_id JOIN pictures p ON p.set_id=ps.id
- WHERE ($2::bigint=0 OR s.id=$2) AND visible_scene($1,s.id)
+ WHERE ($2::bigint=0 OR s.id=$2) AND s.id IN (SELECT scene_id FROM visible_ids($1))
   ) AS ranked WHERE $2<>0 OR pos=1 ORDER BY added_at DESC,set_id,ordinal,id`, uid, id)
 	if e != nil {
 		return nil, e

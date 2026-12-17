@@ -21,11 +21,15 @@ import (
 	"nocturne/internal/search"
 	"nocturne/internal/streaming"
 	"nocturne/internal/trickplay"
+	"nocturne/internal/whisparr"
 	"sync"
 	"time"
 )
 
 type server struct {
+	directories               map[directoryKey][]entity
+	importer                  *whisparr.Worker
+	timings                   map[string]int64
 	budget                    *cache.Budget
 	trusted                   []netip.Prefix
 	vault                     *crypto.Vault
@@ -60,8 +64,9 @@ func New(ctx context.Context, db *sql.DB, c config.Config) http.Handler {
 	log.Printf("transcoder mode=%s NVENC available=%t", c.Hardware, gpu)
 	s.budget = &cache.Budget{Root: "/appdata/cache", Max: c.CacheMax, Reserve: c.CacheReserve}
 	s.streams = streaming.New(ctx, "/media", "/appdata/cache/transcode", gpu, 3*time.Minute, s.budget)
-	s.previews = trickplay.New(ctx, db, "/media", "/appdata/cache/trickplay", s.budget)
+	s.previews = trickplay.Start(ctx, db, "/media", "/appdata/cache/trickplay", s.budget, c.PreviewWorkers)
 	r := chi.NewRouter()
+	r.Use(s.observe)
 	origin := c.Origin
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

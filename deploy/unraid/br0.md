@@ -138,7 +138,7 @@ Wenn deine Bibliothek relative Video-Symlinks enthält, binde den kleinsten geme
 | Administration → Whisparr → Pfadzuordnungen | `/data/Filme` → `/media/Filme` |
 | Originale im Container | `/media/Quellen` |
 
-Speichere den Pfad vor dem Scan. Der lokale Scan durchläuft nur `/media/Filme`. Whisparr kann das verlinkte Video dort importieren, sofern das Ziel innerhalb von `/media` bleibt und lesbar ist. Lege echte Bilder in `Filme/A/Pictures` neben dem Link ab. Absolute Symlinks, verlinkte Bilder und verlinkte Fotoordner werden nicht unterstützt. Der gewählte Bibliotheksordner selbst darf keinen Symlink im Pfad enthalten.
+Speichere den Pfad vor dem Scan. Der lokale Scan durchläuft nur `/media/Filme`. Whisparr kann das verlinkte Video dort importieren, sofern das Ziel innerhalb von `/media` bleibt und lesbar ist. Neben dem Videolink darf `Filme/A/Pictures` ein relativer Link auf `../../Quellen/A/Pictures` sein. Auch verlinkte Unterordner und Bilder müssen innerhalb von `/media` auflösbar sein. Absolute Links sind gesperrt. Der gewählte Bibliotheksordner selbst darf keinen Symlink im Pfad enthalten.
 
 Die Einstellung gilt für alle Instanzen. Sie begrenzt zukünftige Scans und Importe. Bereits katalogisierte Medien bleiben sichtbar. Eine neue Pfadgrenze ersetzt keine Zugriffsregeln. Nach dem Update müssen Backend und Frontend mit den neuen Images laufen. Das Backend führt die Datenbankmigration beim Start automatisch aus.
 

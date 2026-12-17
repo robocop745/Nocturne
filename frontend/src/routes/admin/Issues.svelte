@@ -13,11 +13,26 @@
     path: string;
     reason: string;
   };
+  import { post } from '$lib/catalog';
+  let retryMessage = $state('');
+  async function retry(issue: Issue) {
+    try {
+      await post('admin/retry', {
+        instance_id: issue.instance_id,
+        movie_id: issue.movie_id,
+      });
+      retryMessage = tr('Auftrag angenommen.');
+    } catch (e) {
+      retryMessage = (e as Error).message;
+    }
+  }
   const report = resource<{ issues: Issue[] }>(() => 'admin/issues');
   const reasons: Record<string, string> = {
     cache_full: tr('Cache-Limit erreicht. Speicherplatz und Reserve prüfen.'),
     ambiguous: tr('Mehrere Videos im Ordner. Fotos bitte manuell zuordnen.'),
-    retained: tr('Foto-Set nicht eindeutig gefunden. Tags bleiben für die Szene wirksam.'),
+    retained: tr(
+      'Foto-Set nicht eindeutig gefunden. Tags bleiben für die Szene wirksam.',
+    ),
     timeout: tr('Zeitlimit erreicht'),
     unassigned: tr('Keine Zuordnung im Katalog'),
     read: tr('Datei oder Ordner nicht lesbar'),
@@ -51,6 +66,7 @@
     )}
   </p>
   {#if !report.data}<Status source={report} />{/if}
+  <p role="status">{retryMessage}</p>
   {#each report.data?.issues ?? [] as issue}
     <article class="border-t border-white/10 pt-4">
       <div class="row flex-wrap gap-2">
@@ -68,6 +84,11 @@
           {tr('· Film')} {issue.movie_id}{/if}
       </p>
       {#if issue.path}<code>{issue.path}</code>{/if}
+      {#if issue.movie_id && issue.instance_id}
+        <button class="soft" onclick={() => retry(issue)}>
+          {tr('Erneut versuchen')}
+        </button>
+      {/if}
     </article>
   {:else}{#if report.data}<p>{tr('Keine offenen Meldungen')}</p>{/if}{/each}
 </section>

@@ -220,6 +220,28 @@ func TestWhisparr(t *testing.T) {
 		}
 	}
 	checkEros()
+	// Import the sidecar separately without re-contacting Whisparr.
+	if e := os.Symlink("../PictURES", root+"/Library/pictures"); e != nil {
+		t.Fatal(e)
+	}
+	call("POST", "/api/admin/photos", "{}", 202)
+	wait()
+	if p := worker.PhotoStatus(); p.Processed != 1 || p.Failed != 0 || p.Running {
+		t.Fatal(p)
+	}
+	var photos int
+	if e := pool.QueryRow("SELECT picture_count FROM scenes WHERE instance_id=$1 AND whisparr_id=88", id).Scan(&photos); e != nil || photos != 2 {
+		t.Fatal(e, photos)
+	}
+	call("POST", "/api/admin/queue", `{"paused":true}`, 204)
+	defer s.previews.Pause(context.Background(), false)
+	if data := call("GET", "/api/admin/system", "", 200); !strings.Contains(data, `"paused":true`) {
+		t.Fatal(data)
+	}
+	call("POST", "/api/admin/queue", `{"paused":false}`, 204)
+	if e := os.Remove(root + "/Library/pictures"); e != nil {
+		t.Fatal(e)
+	}
 	offline.Store(true)
 	call("POST", hook, `{"eventType":"Rename","movie":{"id":88}}`, 202)
 	wait()
@@ -228,7 +250,7 @@ func TestWhisparr(t *testing.T) {
 		t.Fatal(issues)
 	}
 	offline.Store(false)
-	call("POST", hook, `{"eventType":"Download","movie":{"id":88}}`, 202)
+	call("POST", "/api/admin/retry", fmt.Sprintf(`{"instance_id":%d,"movie_id":88}`, id), 202)
 	wait()
 	checkEros()
 	if issues := call("GET", "/api/admin/issues", "", 200); strings.Contains(issues, "link.mp4") {

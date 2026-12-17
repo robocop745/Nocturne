@@ -40,6 +40,7 @@ type job struct {
 	event              string
 }
 type Worker struct {
+	photos  PhotoStatus
 	Preview func(int64)
 	Changed func()
 	queue   []job
@@ -114,7 +115,9 @@ func (w *Worker) drain(task job) {
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Hour)
 		var err error
-		if task.instance != 0 {
+		if task.event == "Photos" {
+			w.scanPhotos(ctx)
+		} else if task.instance != 0 {
 			err = w.run(ctx, task.instance, task.id, task.file, task.event)
 		}
 		if err != nil {
@@ -136,7 +139,7 @@ func (w *Worker) drain(task job) {
 		} else if task.instance != 0 && (task.id == 0 || task.event == "MovieFileDelete") {
 			w.resolve(ctx, task.instance, task.id)
 		}
-		if task.id == 0 {
+		if task.id == 0 && task.event != "Photos" {
 			scan := w.Status().Scan
 			if scan.Completed+1 == scan.Instances {
 				if failure := w.inventory(ctx); failure != nil {
@@ -154,7 +157,7 @@ func (w *Worker) drain(task job) {
 			w.state.Failed++
 			w.state.Error = "sync failed: check instance, credentials and metadata"
 		}
-		if task.id == 0 {
+		if task.id == 0 && task.event != "Photos" {
 			scan := &w.state.Scan
 			scan.Completed++
 			scan.Failed = w.state.Failed
@@ -325,7 +328,17 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs, l
 	if !strings.HasPrefix(path, library+"/") {
 		return errOutsideLibrary
 	}
-	info, e := scanner.Scan(ctx, w.Root, path, w.Cache)
+	var old scanner.Info
+	var oldID int64
+	var hasPhotos bool
+	if err := w.DB.QueryRowContext(ctx, `SELECT s.id,s.has_pictures,fingerprint,duration_seconds,width,height,video_codec,coalesce(audio_codec,''),coalesce(bitrate,0),coalesce(fps,0)
+ FROM scenes s JOIN video_probes v ON v.scene_id=s.id WHERE instance_id=$1 AND whisparr_id=$2 AND path=$3`, i.ID, m.ID, path).Scan(&oldID, &hasPhotos, &old.Fingerprint, &old.Duration, &old.Width, &old.Height, &old.Video, &old.Audio, &old.Bitrate, &old.FPS); err != nil {
+		old = scanner.Info{}
+	}
+	if hasPhotos {
+		old.Previous = w.previousPictures(ctx, oldID)
+	}
+	info, e := scanner.ScanCached(ctx, w.Root, path, w.Cache, old)
 	if e != nil {
 		var failure scanner.Failure
 		if errors.As(e, &failure) {
@@ -443,6 +456,30 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs, l
 			link("whisparr", name, fmt.Sprint(id), i.ID)
 		}
 	}
+	exec("DELETE FROM media_issues WHERE instance_id=$1 AND movie_id=$2", i.ID, m.ID)
+	exec("INSERT INTO video_probes VALUES($1,$2) ON CONFLICT(scene_id) DO UPDATE SET fingerprint=excluded.fingerprint", sid, info.Fingerprint)
+	savePhotos(exec, key, sid, i.ID, m.ID, info)
+	if !complete {
+		exec("INSERT INTO media_issues(instance_id,movie_id,event,path,reason) VALUES($1,$2,'Credits',$3,'upstream')", i.ID, m.ID, displayPath(path))
+	}
+	if poster == "" {
+		for _, img := range images {
+			if (strings.EqualFold(img.CoverType, "poster") || strings.EqualFold(img.CoverType, "screenshot")) && (img.URL != "" || img.RemoteURL != "") {
+				exec("INSERT INTO media_issues(instance_id,movie_id,event,path,reason) VALUES($1,$2,'Poster',$3,'thumbnail')", i.ID, m.ID, displayPath(path))
+				break
+			}
+		}
+	}
+	if failure != nil || tx.Commit() != nil {
+		return errors.New("database upsert failed")
+	}
+	if w.Preview != nil {
+		w.Preview(sid)
+	}
+	return nil
+}
+
+func savePhotos(exec func(string, ...any), key func(string, ...any) int64, sid, instance, movie int64, info scanner.Info) {
 	// Reuse a single renamed sidecar only when its relative file list matches.
 	dirs := map[string][]string{}
 	for _, p := range info.Pictures {
@@ -461,8 +498,8 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs, l
 		if sets[dir] == 0 {
 			sets[dir] = key("INSERT INTO picture_sets(scene_id,directory) VALUES($1,$2) ON CONFLICT(scene_id,directory) DO UPDATE SET directory=excluded.directory RETURNING id", sid, dir)
 		}
-		exec(`INSERT INTO pictures(set_id,path,width,height,thumbnail_webp_path,ordinal)
- SELECT $1,$2,$3,$4,$5,$6 WHERE NOT EXISTS(SELECT FROM pictures p JOIN picture_sets ps ON ps.id=p.set_id WHERE p.path=$2 AND ps.manual) ON CONFLICT(set_id,path) DO UPDATE SET width=excluded.width,height=excluded.height,ordinal=excluded.ordinal,thumbnail_webp_path=excluded.thumbnail_webp_path`, sets[dir], p.Path, p.Width, p.Height, p.Thumbnail, p.Order)
+		exec(`INSERT INTO pictures(set_id,path,width,height,thumbnail_webp_path,ordinal,fingerprint)
+ SELECT $1,$2,$3,$4,$5,$6,$7 WHERE NOT EXISTS(SELECT FROM pictures p JOIN picture_sets ps ON ps.id=p.set_id WHERE p.path=$2 AND ps.manual) ON CONFLICT(set_id,path) DO UPDATE SET width=excluded.width,height=excluded.height,ordinal=excluded.ordinal,thumbnail_webp_path=excluded.thumbnail_webp_path,fingerprint=excluded.fingerprint`, sets[dir], p.Path, p.Width, p.Height, p.Thumbnail, p.Order, p.Fingerprint)
 	}
 	paths := []string{}
 	for _, p := range info.Pictures {
@@ -473,29 +510,11 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs, l
 	exec("DELETE FROM picture_sets s WHERE scene_id=$1 AND NOT manual AND NOT EXISTS(SELECT FROM set_tags WHERE set_id=s.id) AND NOT EXISTS(SELECT FROM pictures WHERE set_id=s.id)", sid)
 	exec(`UPDATE scenes SET (picture_count,has_pictures)=(SELECT count(*),count(*)>0 FROM pictures p JOIN picture_sets ps ON ps.id=p.set_id WHERE ps.scene_id=$1) WHERE id=$1`, sid)
 	// Replace previous import diagnostics atomically with the new snapshot.
-	exec("DELETE FROM media_issues WHERE instance_id=$1 AND movie_id=$2", i.ID, m.ID)
+	exec("DELETE FROM media_issues WHERE instance_id=$1 AND movie_id=$2 AND event IN ('Photo','Sidecar')", instance, movie)
 	exec(`INSERT INTO media_issues(instance_id,movie_id,event,path,reason)
  SELECT $1,$2,'Sidecar',directory,'retained' FROM picture_sets ps WHERE scene_id=$3 AND NOT manual
- AND NOT EXISTS(SELECT FROM pictures WHERE set_id=ps.id)`, i.ID, m.ID, sid)
-	if !complete {
-		exec("INSERT INTO media_issues(instance_id,movie_id,event,path,reason) VALUES($1,$2,'Credits',$3,'upstream')", i.ID, m.ID, displayPath(path))
-	}
-	if poster == "" {
-		for _, img := range images {
-			if (strings.EqualFold(img.CoverType, "poster") || strings.EqualFold(img.CoverType, "screenshot")) && (img.URL != "" || img.RemoteURL != "") {
-				exec("INSERT INTO media_issues(instance_id,movie_id,event,path,reason) VALUES($1,$2,'Poster',$3,'thumbnail')", i.ID, m.ID, displayPath(path))
-				break
-			}
-		}
-	}
+ AND NOT EXISTS(SELECT FROM pictures WHERE set_id=ps.id)`, instance, movie, sid)
 	for _, issue := range info.Issues {
-		exec(`INSERT INTO media_issues(instance_id,movie_id,event,path,reason) VALUES($1,$2,'Photo',$3,$4) ON CONFLICT DO NOTHING`, i.ID, m.ID, displayPath(issue.Path), issue.Reason)
+		exec(`INSERT INTO media_issues(instance_id,movie_id,event,path,reason) VALUES($1,$2,'Photo',$3,$4) ON CONFLICT DO NOTHING`, instance, movie, displayPath(issue.Path), issue.Reason)
 	}
-	if failure != nil || tx.Commit() != nil {
-		return errors.New("database upsert failed")
-	}
-	if w.Preview != nil {
-		w.Preview(sid)
-	}
-	return nil
 }

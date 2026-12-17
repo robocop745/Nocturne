@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"fmt"
-	"log"
+
 	"math"
 	"nocturne/internal/cache"
 	"nocturne/internal/streaming"
@@ -18,58 +18,18 @@ import (
 )
 
 type Worker struct {
-	budget      *cache.Budget
-	db          *sql.DB
-	root, cache string
-	mu          sync.Mutex
-	pending     map[int64]bool
-	wake        chan struct{}
+	budget             *cache.Budget
+	db                 *sql.DB
+	root, cache        string
+	mu                 sync.Mutex
+	active             map[int64]context.CancelFunc
+	paused             bool
+	workers, completed int
+	elapsed            time.Duration
+	ctx                context.Context
+	wake               chan struct{}
 }
 
-func New(ctx context.Context, db *sql.DB, root, cacheDir string, budget *cache.Budget) *Worker {
-	w := &Worker{db: db, root: root, cache: cacheDir, budget: budget, pending: map[int64]bool{}, wake: make(chan struct{}, 1)}
-	go w.run(ctx)
-	return w
-}
-func (w *Worker) Queue(id int64, force bool) {
-	w.mu.Lock()
-	w.pending[id] = w.pending[id] || force
-	w.mu.Unlock()
-	select {
-	case w.wake <- struct{}{}:
-	default:
-	}
-}
-func (w *Worker) run(ctx context.Context) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-w.wake:
-		}
-		for ctx.Err() == nil {
-			var id int64
-			var force bool
-			w.mu.Lock()
-			for id, force = range w.pending {
-				delete(w.pending, id)
-				break
-			}
-			w.mu.Unlock()
-			if id == 0 {
-				break
-			}
-			var path string
-			var duration float64
-			if w.db.QueryRowContext(ctx, "SELECT path,duration_seconds FROM scenes WHERE NOT photo_only AND id=$1", id).Scan(&path, &duration) != nil {
-				continue
-			}
-			if err := w.Generate(ctx, id, path, duration, force); err != nil {
-				log.Printf("trickplay generation failed for scene %d", id)
-			}
-		}
-	}
-}
 func stamp(ms int64) string {
 	return fmt.Sprintf("%02d:%02d:%02d.%03d", ms/3600000, ms/60000%60, ms/1000%60, ms%1000)
 }

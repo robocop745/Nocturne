@@ -226,3 +226,16 @@ func (m *Manager) sync(ctx context.Context, force bool, progress func(string, in
 	m.version = v
 	return nil
 }
+
+// Counts are sampled on demand by the admin monitor. Never expose the API key.
+func (m *Manager) Counts(ctx context.Context) (map[string]int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	var stats struct {
+		Indexes map[string]struct{ NumberOfDocuments int64 }
+	}
+	if err := m.call(ctx, "GET", "/stats", nil, &stats); err != nil {
+		return nil, err
+	}
+	return map[string]int64{"scenes": stats.Indexes["scenes"].NumberOfDocuments, "performers": stats.Indexes["performers"].NumberOfDocuments}, nil
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	storage "nocturne/internal/cache"
 	"nocturne/internal/imaging"
 	"os"
@@ -13,10 +14,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
 type Info struct {
+	Previous      map[string]Picture
+	Fingerprint   string
 	Duration, FPS float64
 	Bitrate       int64
 	Width, Height int
@@ -25,6 +29,7 @@ type Info struct {
 	Issues        []Failure
 }
 type Picture struct {
+	Fingerprint                string
 	Directory, Path, Thumbnail string
 	Width, Height, Order       int
 }
@@ -149,21 +154,61 @@ func IsVideo(path string) bool {
 }
 
 func Scan(ctx context.Context, base, path string, cache imaging.Cache) (Info, error) {
+	return ScanCached(ctx, base, path, cache, Info{})
+}
+
+// Only reuse technical video metadata. External tags and photos can change independently.
+func ScanCached(ctx context.Context, base, path string, cache imaging.Cache, previous Info) (Info, error) {
 	root, e := os.OpenRoot(base)
 	if e != nil {
 		return Info{}, e
 	}
 	defer root.Close()
-	rel := strings.TrimPrefix(path, "/media/")
-	f, e := root.Open(rel)
+	rel, ok := strings.CutPrefix(path, "/media/")
+	if !ok || !filepath.IsLocal(rel) || filepath.Clean(path) != path {
+		return Info{}, os.ErrInvalid
+	}
+	f, e := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if e != nil {
 		return Info{}, e
 	}
 	defer f.Close()
-	m, e := probe(ctx, f)
+	st, e := f.Stat()
+	if e != nil || !st.Mode().IsRegular() {
+		return Info{}, Failure{path, "read"}
+	}
+	key := fingerprint(path, st)
+	m := previous
+	m.Pictures = nil
+	m.Issues = nil
+	if previous.Fingerprint != key || previous.Duration <= 0 {
+		m, e = probe(ctx, f)
+	}
+	m.Fingerprint = key
+	m.Previous = previous.Previous
 	if e != nil {
 		return m, Failure{path, "ffprobe"}
 	}
+	return sidecars(ctx, root, rel, cache, m)
+}
+
+func Photos(ctx context.Context, base, path string, cache imaging.Cache, previous map[string]Picture) (Info, error) {
+	root, e := os.OpenRoot(base)
+	if e != nil {
+		return Info{}, e
+	}
+	defer root.Close()
+	rel, ok := strings.CutPrefix(path, "/media/")
+	if !ok || !filepath.IsLocal(rel) || filepath.Clean(path) != path {
+		return Info{}, os.ErrInvalid
+	}
+	st, e := root.Stat(rel)
+	if e != nil || !st.Mode().IsRegular() {
+		return Info{}, Failure{path, "missing"}
+	}
+	return sidecars(ctx, root, rel, cache, Info{Previous: previous})
+}
+func sidecars(ctx context.Context, root *os.Root, rel string, cache imaging.Cache, m Info) (Info, error) {
 	parent := filepath.Dir(rel)
 	dirs, e := read(root, parent)
 	if e != nil {
@@ -177,7 +222,7 @@ func Scan(ctx context.Context, base, path string, cache imaging.Cache) (Info, er
 		}
 	}
 	for _, d := range dirs {
-		if !d.IsDir() {
+		if !d.IsDir() && d.Type()&os.ModeSymlink == 0 {
 			continue
 		}
 		switch strings.ToLower(d.Name()) {
@@ -190,7 +235,23 @@ func Scan(ctx context.Context, base, path string, cache imaging.Cache) (Info, er
 			m.Issues = append(m.Issues, Failure{"/media/" + folder, "ambiguous"})
 			continue
 		}
-		if e := scanFolder(ctx, root, folder, folder, cache, &m); e != nil {
+		if st, err := root.Stat(folder); err != nil || !st.IsDir() {
+			m.Issues = append(m.Issues, Failure{"/media/" + folder, "read"})
+			continue
+		}
+		// Do not let a link back to a library ancestor attach unrelated scenes.
+		var ancestors []os.FileInfo
+		for part := parent; ; part = filepath.Dir(part) {
+			st, err := root.Stat(part)
+			if err != nil {
+				return m, Failure{"/media/" + part, "read"}
+			}
+			ancestors = append(ancestors, st)
+			if part == "." {
+				break
+			}
+		}
+		if e := scanFolder(ctx, root, folder, folder, cache, &m, ancestors...); e != nil {
 			return m, e
 		}
 	}
@@ -198,7 +259,18 @@ func Scan(ctx context.Context, base, path string, cache imaging.Cache) (Info, er
 }
 
 // Keep one ordinal sequence per sidecar, sorting each path component naturally.
-func scanFolder(ctx context.Context, root *os.Root, sidecar, folder string, cache imaging.Cache, m *Info) error {
+func scanFolder(ctx context.Context, root *os.Root, sidecar, folder string, cache imaging.Cache, m *Info, ancestors ...os.FileInfo) error {
+	st, e := root.Stat(folder)
+	if e != nil {
+		return Failure{"/media/" + folder, "read"}
+	}
+	for _, ancestor := range ancestors {
+		if os.SameFile(ancestor, st) {
+			m.Issues = append(m.Issues, Failure{"/media/" + folder, "read"})
+			return nil
+		}
+	}
+	ancestors = append(ancestors, st)
 	entries, err := read(root, folder)
 	if err != nil {
 		return Failure{"/media/" + folder, "read"}
@@ -209,22 +281,52 @@ func scanFolder(ctx context.Context, root *os.Root, sidecar, folder string, cach
 			return err
 		}
 		name := filepath.Join(folder, entry.Name())
-		if entry.IsDir() {
-			if err := scanFolder(ctx, root, sidecar, name, cache, m); err != nil {
+		mode := entry.Type()
+		if mode&os.ModeSymlink != 0 {
+			target, e := root.Stat(name)
+			if e != nil {
+				continue
+			}
+			mode = target.Mode()
+		}
+		if mode.IsDir() {
+			if err := scanFolder(ctx, root, sidecar, name, cache, m, ancestors...); err != nil {
 				return err
 			}
 			continue
 		}
-		if !entry.Type().IsRegular() || !IsImage(name) {
+		if !mode.IsRegular() || !IsImage(name) {
 			continue
 		}
 		path := "/media/" + name
-		file, err := openRegular(root, path)
+		if len(m.Pictures) == 0 {
+			if err := cache.Budget.Check(false); err != nil {
+				if errors.Is(err, storage.ErrFull) {
+					return Failure{path, "cache_full"}
+				}
+				return Failure{path, "read"}
+			}
+		}
+		file, err := openImage(root, path)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			m.Issues = append(m.Issues, Failure{path, "read"})
+			continue
+		}
+		st, err := file.Stat()
+		if err != nil {
+			file.Close()
+			m.Issues = append(m.Issues, Failure{path, "read"})
+			continue
+		}
+		key := fingerprint(path, st)
+		if old, ok := m.Previous[path]; ok && old.Fingerprint == key && cachedThumbnail(cache.Dir, old.Thumbnail) {
+			file.Close()
+			old.Directory = "/media/" + sidecar
+			old.Order = len(m.Pictures)
+			m.Pictures = append(m.Pictures, old)
 			continue
 		}
 		info, err := probe(ctx, file)
@@ -248,7 +350,7 @@ func scanFolder(ctx context.Context, root *os.Root, sidecar, folder string, cach
 			m.Issues = append(m.Issues, Failure{path, "thumbnail"})
 			continue
 		}
-		m.Pictures = append(m.Pictures, Picture{Directory: "/media/" + sidecar, Path: path, Thumbnail: thumb, Width: info.Width, Height: info.Height, Order: len(m.Pictures)})
+		m.Pictures = append(m.Pictures, Picture{Fingerprint: key, Directory: "/media/" + sidecar, Path: path, Thumbnail: thumb, Width: info.Width, Height: info.Height, Order: len(m.Pictures)})
 	}
 	return nil
 }
@@ -271,7 +373,24 @@ func OpenImage(base, path string) (*os.File, error) {
 		return nil, err
 	}
 	defer root.Close()
-	return openRegular(root, path)
+	return openImage(root, path)
+}
+
+// os.Root resolves relative links atomically within the read-only mount.
+func openImage(root *os.Root, path string) (*os.File, error) {
+	name, ok := strings.CutPrefix(path, "/media/")
+	if !ok || !filepath.IsLocal(name) || filepath.Clean(path) != path {
+		return nil, os.ErrInvalid
+	}
+	f, e := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if e != nil {
+		return nil, e
+	}
+	if st, e := f.Stat(); e != nil || !st.Mode().IsRegular() {
+		f.Close()
+		return nil, os.ErrInvalid
+	}
+	return f, nil
 }
 
 func openRegular(root *os.Root, path string) (*os.File, error) {
@@ -326,4 +445,22 @@ func Inspect(ctx context.Context, base string, paths []string, cache imaging.Cac
 		}
 	}
 	return result, video, nil
+}
+
+func fingerprint(path string, st os.FileInfo) string {
+	fingerprint := fmt.Sprintf("%s:%d:%d", path, st.Size(), st.ModTime().UnixNano())
+	if stat, ok := st.Sys().(*syscall.Stat_t); ok {
+		fingerprint += fmt.Sprintf(":%d:%d", stat.Dev, stat.Ino)
+	}
+	return fingerprint
+}
+
+var thumbnailName = regexp.MustCompile("^[a-f0-9]{64}\\.webp$")
+
+func cachedThumbnail(dir, name string) bool {
+	if !thumbnailName.MatchString(name) {
+		return false
+	}
+	st, e := os.Lstat(filepath.Join(dir, name))
+	return e == nil && st.Mode().IsRegular() && st.Size() > 0
 }

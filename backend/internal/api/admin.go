@@ -29,6 +29,7 @@ func (s *server) adminRoutes(r chi.Router) {
 				next.ServeHTTP(w, r)
 			})
 		})
+		s.operationRoutes(a)
 		a.Get("/api/admin/issues", func(w http.ResponseWriter, r *http.Request) {
 			jsonRow(w, r, s.db, `SELECT json_build_object('issues',coalesce(json_agg(i),'[]')) FROM (SELECT * FROM media_issues ORDER BY seen_at DESC LIMIT 500) i`)
 		})
@@ -45,7 +46,7 @@ func (s *server) adminRoutes(r chi.Router) {
 			s.mu.Lock()
 			busy := s.maintenance
 			s.mu.Unlock()
-			respond(w, 200, obj{"nvenc": s.streams.GPU(), "streams": s.streams.Status(), "maintenance": busy, "require_all": s.requireAll, "require_admins": s.requireAdmins})
+			respond(w, 200, obj{"operations": s.operations(r.Context()), "nvenc": s.streams.GPU(), "streams": s.streams.Status(), "maintenance": busy, "require_all": s.requireAll, "require_admins": s.requireAdmins})
 		})
 		a.Post("/api/admin/cache", func(w http.ResponseWriter, r *http.Request) {
 			s.streams.Clear()
@@ -186,19 +187,8 @@ func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) repair(ctx context.Context, root string, cache imaging.Cache) error {
-	rows, e := s.db.QueryContext(ctx, "SELECT id FROM scenes WHERE NOT photo_only")
-	if e != nil {
-		return e
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id int64
-		if e = rows.Scan(&id); e != nil {
-			return e
-		}
-		s.previews.Queue(id, false)
-	}
-	if e = rows.Err(); e != nil {
+	if _, e := s.db.ExecContext(ctx, `INSERT INTO preview_jobs(scene_id) SELECT id FROM scenes WHERE NOT photo_only
+ ON CONFLICT(scene_id) DO UPDATE SET failed=false WHERE preview_jobs.failed`); e != nil {
 		return e
 	}
 	photos, e := s.db.QueryContext(ctx, "SELECT id,path,coalesce(thumbnail_webp_path,'') FROM pictures")

@@ -140,7 +140,7 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 			return
 		}
 		if s.previews != nil {
-			s.previews.Queue(src.ID, false)
+			s.previews.Prefer(src.ID)
 		}
 		path := fmt.Sprintf("/api/media/video/%d/", src.ID)
 		if mode == "direct" {
