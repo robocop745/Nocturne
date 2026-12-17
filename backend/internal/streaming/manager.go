@@ -156,6 +156,7 @@ func (m *Manager) Start(client string, s Source, q string, offset float64) (stri
 }
 func (m *Manager) run(ctx context.Context, j *job, s Source, q string, offset float64) {
 	defer close(j.done)
+	started := time.Now()
 	transfer := hdrTransfer(ctx, m.root, s)
 	encoders := []string{"cpu"}
 	if s.Mode(q) == "remux" {
@@ -228,6 +229,7 @@ func (m *Manager) run(ctx context.Context, j *job, s Source, q string, offset fl
 					// Publish exactly one attempt. Switching after the client reads init.mp4 would mix tracks.
 					j.published = dir
 					close(j.ready)
+					log.Printf("hls ready mode=%s encoder=%s quality=%s seek=%t startup_ms=%d", j.mode, enc, q, offset > 0, time.Since(started).Milliseconds())
 					tick.Stop()
 					if !finished {
 						<-exit

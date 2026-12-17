@@ -270,12 +270,26 @@
   }
   function seek(value: number) {
     const next = position(value);
-    if (mode === 'transcode' || mode === 'remux' || next < offset || finished)
-      void load(next, playing);
-    else {
-      video.currentTime = next - offset;
+    if (!request) {
+      video.currentTime = next;
       current = next;
+      return;
     }
+    const local = next - offset;
+    if (local >= 0 && !finished && !failure && !loading) {
+      // HLS ranges use the current stream's clock, not the scene's clock.
+      const buffered = video.buffered;
+      let available = mode === 'direct';
+      for (let i = 0; i < buffered.length && !available; i++) {
+        available = local >= buffered.start(i) && local < buffered.end(i);
+      }
+      if (available) {
+        video.currentTime = local;
+        current = next;
+        return;
+      }
+    }
+    void load(next, loading ? resumePlayback : playing);
   }
   function skip(by: number) {
     if (loading) return;

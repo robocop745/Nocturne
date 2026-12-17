@@ -84,8 +84,20 @@ func TestRealHLS(t *testing.T) {
 	if _, e = m.Asset(ctx, "B", next, 1, "index.m3u8"); e == nil {
 		t.Fatal("client isolation")
 	}
+	// The first two-second fragment can be published before the final 0.75 seconds.
+	if first := read(next, "index.m3u8"); !strings.Contains(first, "#EXTINF:2.") {
+		t.Fatal(first)
+	}
+	m.mu.Lock()
+	done := m.jobs["A"].done
+	m.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("transcode did not finish")
+	}
 	list := read(next, "index.m3u8")
-	if !strings.Contains(list, "#EXTINF:2.") || !strings.Contains(list, "#EXT-X-ENDLIST") {
+	if strings.Count(list, "#EXTINF:") != 2 || !strings.Contains(list, "#EXT-X-ENDLIST") {
 		t.Fatal(list)
 	}
 }

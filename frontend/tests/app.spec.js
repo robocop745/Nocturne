@@ -42,6 +42,13 @@ test('quality selector keeps its label after each stream switch', async ({ page 
   }
 });
 
+// The local 32s fixture can be fully buffered before a seek. Model a cold target.
+async function clearBufferedRanges(page) {
+  await page.locator('video').evaluate(video => {
+    Object.defineProperty(video, 'buffered', { get: () => ({ length: 0 }) });
+  });
+}
+
 test('resume, progress, trickplay, quality and transcode seek', async ({
   page,
 }) => {
@@ -73,6 +80,7 @@ test('resume, progress, trickplay, quality and transcode seek', async ({
   await expect(page.getByText('NVENC')).toBeVisible();
   await expect(page.getByLabel('Zeitposition')).toBeEnabled();
   await page.locator('h1').click();
+  await clearBufferedRanges(page);
   const playback = page.waitForRequest((r) =>
     r.url().includes('/playback?quality=720'),
   );
@@ -204,6 +212,7 @@ test('actual slider position is used when restarting a transcode', async ({
   await expect(page.getByText('NVENC')).toBeVisible();
   const slider = page.getByLabel('Zeitposition');
   await expect(slider).toBeEnabled();
+  await clearBufferedRanges(page);
   const playback = page.waitForRequest(
     (r) => r.url().includes('/playback?quality=480'),
     { timeout: 4000 },
@@ -557,6 +566,7 @@ test('gallery and quality selection stay idle until play', async ({ page }) => {
   await page.getByLabel('Bild 1 öffnen').click();
   await page.keyboard.press('Escape');
   await page.getByLabel('Qualität').selectOption('720');
+  await page.getByLabel('Zeitposition').click();
   await expect(page.locator('.bigplay')).toBeVisible();
   expect(starts).toHaveLength(0);
   await page.locator('.surface').click();
@@ -753,4 +763,25 @@ test.describe('mobile volume', () => {
     await expect(page.locator('video')).toHaveJSProperty('muted', true);
     await expect(page.getByLabel('Lautstärke')).toHaveCount(0);
   });
+});
+
+test('buffered HLS seeks reuse the active transcode with its scene offset', async ({ page }) => {
+  const starts = [];
+  page.on('request', r => {
+    if (r.url().includes('/playback?')) starts.push(r.url());
+  });
+  await page.goto('/scenes/3');
+  await page.locator('.surface').click();
+  const video = page.locator('video');
+  await expect.poll(() => video.evaluate(v => v.paused)).toBe(false);
+  await page.keyboard.press('k');
+  await page.getByLabel('Zeitposition').click();
+  await page.getByLabel('Qualität').selectOption('720');
+  await expect(page.getByText('NVENC')).toBeVisible();
+  await expect.poll(() => video.evaluate(v => v.buffered.length && v.buffered.end(0))).toBeGreaterThan(11);
+  await page.locator('h1').click();
+  await page.keyboard.press('l');
+  await expect.poll(() => video.evaluate(v => v.currentTime)).toBeCloseTo(10, 0);
+  await expect.poll(async () => Number(await page.getByLabel('Zeitposition').inputValue())).toBeCloseTo(26, 0);
+  expect(starts).toHaveLength(2);
 });

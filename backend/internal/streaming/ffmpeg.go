@@ -123,9 +123,11 @@ func encodeArgs(q, encoder string, offset float64, transfer string, mbps int, he
 	}
 	a = append(a, Input()...)
 	a = append(a, "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-sn", "-dn")
+	segment := "4"
 	if encoder == "copy" {
 		a = append(a, "-c:v", "copy")
 	} else {
+		segment = "2"
 		h := q
 		if q == "original" {
 			h = "trunc(ih/2)*2"
@@ -152,7 +154,7 @@ func encodeArgs(q, encoder string, offset float64, transfer string, mbps int, he
 			rate = strconv.Itoa(min(cap, target)) + "k"
 			a = append(a, "-maxrate", strconv.Itoa(cap)+"k", "-bufsize", strconv.Itoa(cap*2)+"k")
 		}
-		a = append(a, "-vf", filter, "-force_key_frames", "expr:gte(t,n_forced*4)", "-b:v", rate)
+		a = append(a, "-vf", filter, "-force_key_frames", "expr:gte(t,n_forced*"+segment+")", "-b:v", rate)
 		if hevc {
 			if encoder == "cpu" {
 				a = append(a, "-c:v", "libx265", "-preset", "veryfast", "-x265-params", "pools=2:frame-threads=2:log-level=error")
@@ -166,7 +168,7 @@ func encodeArgs(q, encoder string, offset float64, transfer string, mbps int, he
 			a = append(a, "-c:v", "h264_nvenc", "-preset", "p4")
 		}
 	}
-	return append(a, "-c:a", "aac", "-ac", "2", "-b:a", "160k", "-f", "hls", "-hls_time", "4", "-hls_playlist_type", "event", "-hls_segment_type", "fmp4", "-hls_flags", "temp_file", "-hls_segment_filename", "seg%d.m4s", "index.m3u8")
+	return append(a, "-c:a", "aac", "-ac", "2", "-b:a", "160k", "-f", "hls", "-hls_time", segment, "-hls_playlist_type", "event", "-hls_segment_type", "fmp4", "-hls_flags", "temp_file", "-hls_segment_filename", "seg%d.m4s", "index.m3u8")
 }
 
 // A copied stream must start on a seekable keyframe. Let the player skip the remaining fraction.
