@@ -16,7 +16,7 @@ Auf **Home** und in der **Bibliothek** öffnen „Ungesehen in 4K“, „Szenen 
 
 Unter **Bibliothek → Metadaten prüfen** findest du Szenen ohne Performer, ohne Inhalts- und System-Tags, ohne Szenen-Vorschaubild oder ohne vollständiges Trickplay. Eigene Tags zählen dabei nicht als Quelldaten. Auch diese Prüfungen kannst du als Mix speichern. Nach Korrekturen in Whisparr erneut scannen. Fehlendes Trickplay lässt sich unter **Administration → System → Wartung** erzeugen.
 
-Auf dem Smartphone kannst du die Schnellfilter seitlich verschieben. Unter dem Player liegen **Abspielen** bzw. **Fortsetzen** und bei vorhandenen Fotos der direkte Galerie-Sprung mit Bilderanzahl.
+Auf dem Smartphone stehen die vier Schnellfilter in zwei Reihen. **Tags verwalten** und **Metadaten prüfen** findest du unter **Filter**. Bei Mixen und Szenen wechselst du per Wischgeste oder Pfeiltasten zur nächsten Karte. Unter dem Player liegen **Abspielen** bzw. **Fortsetzen** und bei vorhandenen Fotos der direkte Galerie-Sprung mit Bilderanzahl.
 
 ## Bibliothekspfad und Whisparr
 
@@ -180,6 +180,12 @@ Vor dem Update die PostgreSQL-Datenbank sichern. Backend und Frontend aus demsel
 2. Unter **Meldungen** nach der Reparatur einer Datei den einzelnen Film erneut abrufen. Ein normaler Bibliotheksscan prüft weiterhin die Whisparr-Metadaten. Ab der ersten erfassten Dateiversion spart er bei unveränderten Dateien die Videoanalyse und bei vorhandenem Thumbnail auch die Bildkonvertierung.
 3. **Trickplay** kann pausiert und nach einem Neustart fortgesetzt werden. Die optionale Backend-Variable `TRICKPLAY_WORKERS` erlaubt 1 bis 4 parallele Prozesse. Mit 1 beginnen. Beim Update prüft die Warteschlange alle bestehenden Videos. Gültige Sprites bleiben erhalten. Die geschätzte Restzeit kann anfangs stark schwanken. Die Wartung zeigt den Fortschritt seit dem Backend-Start, die Restzeit in Tagen, Stunden und Minuten und das zuletzt verwendete Verfahren. Während einer Wiedergabe pausiert die Vorschauerstellung automatisch. Sie läuft etwa 20–30 Sekunden nach dem letzten Wiedergabesignal weiter, sofern keine manuelle Pause aktiv ist.
 4. **Speicher und Diagnose** zeigt Cache-Verbrauch, PostgreSQL- und Meilisearch-Zähler, fehlende Bildverweise und letzte API-Laufzeiten. Unter **Bibliothek → Metadaten prüfen** lassen sich einzelne Szenen ohne Thumbnail oder Trickplay finden.
+
+### Bibliothek während des Foto-Scans
+
+Beim Backend-Start wird Migration 011 automatisch ausgeführt. Sichere vor dem Update die Datenbank und lass einen laufenden Foto-Scan fertig werden. Bestehende Foto-Sets und Vorschauen bleiben erhalten. Für dieses Update ist kein manueller Reindex nötig.
+
+Während des Scans übernimmt der Suchindex geänderte Foto-Zuordnungen im Hintergrund. Der Filter **Mit Fotos** nutzt direkt den Datenbankstand. Während des Indexaufbaus kann die ungefilterte Bibliothek inklusive Blättern aus PostgreSQL geladen werden. Für Volltextsuche und Facettenfilter muss Meilisearch bereit sein.
 
 ### Tags finden
 

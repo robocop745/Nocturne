@@ -12,11 +12,13 @@ import (
 
 var Invalid = errors.New("invalid filter")
 
+const PageSize = 36
+
 type Filters struct {
-	Q, Missing               string
-	Page                     int
-	Favorite, Unseen, Manual bool
-	clauses                  []string
+	Q, Missing                         string
+	Page                               int
+	Favorite, Unseen, Manual, Pictures bool
+	clauses                            []string
 }
 
 var Tiers = map[int64]string{480: "SD", 720: "720p", 1080: "1080p", 2160: "4K"}
@@ -130,7 +132,7 @@ func Parse(p url.Values, tagFields map[int64]string) (Filters, error) {
 		case "unseen", "unwatched_only":
 			f.Unseen = true
 		default:
-			f.clauses = append(f.clauses, "has_pictures = true")
+			f.Pictures = true
 		}
 	}
 	return f, nil
@@ -154,9 +156,13 @@ func (m *Manager) Find(ctx context.Context, f Filters, allowed []int64, people b
 	idx := "performers"
 	if !people {
 		idx = "scenes"
-		body["filter"] = append([]string{scope}, f.clauses...)
+		clauses := append([]string{scope}, f.clauses...)
+		if f.Pictures {
+			clauses = append(clauses, "has_pictures = true")
+		}
+		body["filter"] = clauses
 		body["page"] = f.Page
-		body["hitsPerPage"] = 36
+		body["hitsPerPage"] = PageSize
 		delete(body, "limit")
 		body["facets"] = strings.Fields("tag_ids whisparr_tag_ids custom_ids performer_ids studio_id resolution_tier")
 		if f.Q == "" {

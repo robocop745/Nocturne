@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -21,7 +22,7 @@ type Manager struct {
 	db       *sql.DB
 	url, key string
 	mu       sync.Mutex
-	version  int64
+	version  atomic.Int64
 	hashes   map[string]map[int64][32]byte
 	wake     chan struct{}
 }
@@ -118,6 +119,12 @@ func (m *Manager) Revision(ctx context.Context) (int64, error) {
 	e := m.db.QueryRowContext(ctx, "SELECT version FROM catalog_revision").Scan(&v)
 	return v, e
 }
+
+// Ready permits authorized reads while the writer processes photo-only changes.
+func (m *Manager) Ready(revision int64) bool {
+	return revision != 0 && m.version.Load() == revision
+}
+
 func (m *Manager) Sync(ctx context.Context, force bool) error {
 	return m.sync(ctx, force, func(string, int) {})
 }
@@ -128,18 +135,18 @@ func (m *Manager) sync(ctx context.Context, force bool, progress func(string, in
 	if e != nil {
 		return e
 	}
-	if !force && v == m.version {
-		return nil
+	if !force && m.Ready(v) {
+		return m.syncPhotos(ctx)
 	}
 	// Do not let a canceled autocomplete request interrupt an accepted indexing task.
-	if !force && m.version != 0 {
+	if !force && m.version.Load() != 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
 	}
-	full := force || m.version == 0
+	full := force || m.version.Load() == 0
 	// An interrupted write has an unknown outcome. Rebuild on retry.
-	m.version = 0
+	m.version.Store(0)
 	next := map[string]map[int64][32]byte{}
 	swaps := []object{}
 	for _, name := range []string{"scenes", "performers"} {
@@ -229,7 +236,7 @@ func (m *Manager) sync(ctx context.Context, force bool, progress func(string, in
 		}
 	}
 	m.hashes = next
-	m.version = v
+	m.version.Store(v)
 	return nil
 }
 

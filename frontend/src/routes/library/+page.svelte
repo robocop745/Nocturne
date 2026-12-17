@@ -1,5 +1,6 @@
 <script lang="ts">
   import { matchesTag } from '$lib/tagSearch';
+  import { MediaQuery } from 'svelte/reactivity';
   import Pencil from '@lucide/svelte/icons/pencil';
   import Mixes from '$lib/Mixes.svelte';
   import { tr } from '$lib/i18n.svelte';
@@ -17,6 +18,7 @@
   import Status from '$lib/Status.svelte';
   import { resource } from '$lib/resource.svelte';
   import type { Results } from '$lib/catalog';
+  const mobile = new MediaQuery('(max-width: 840px)');
   const groups = [
     { field: 'tags', key: 'tag', title: 'Tags' },
     { field: 'performers', key: 'performer', title: tr('Performer') },
@@ -166,7 +168,7 @@
     </section>
   {/each}
 {/snippet}
-<div class="row mb-5">
+<div class="row mb-5 library-title">
   <h1 class="!mb-0">
     {params.has('favorite') ? tr('Favoriten') : tr('Bibliothek')}
   </h1>
@@ -175,10 +177,12 @@
     {active || ''}
   </button>
 </div>
-<a class="accent inline-flex items-center min-h-11 mb-2" href="/tags">
-  {tr('Tags verwalten')} →
-</a>
-<div class="quick-strip" role="group" aria-label={tr('Schnellfilter')}>
+{#snippet manageTags()}
+  <a class="accent inline-flex items-center min-h-11 mb-2" href="/tags">
+    {tr('Tags verwalten')} →
+  </a>
+{/snippet}
+{#snippet metadata()}
   <select
     class:accent={params.has('missing')}
     aria-label={tr('Metadaten prüfen')}
@@ -194,6 +198,10 @@
     <option value="thumbnail">{tr('Ohne Vorschaubild')}</option>
     <option value="trickplay">{tr('Ohne Trickplay')}</option>
   </select>
+{/snippet}
+{#if !mobile.current}{@render manageTags()}{/if}
+<div class="quick-strip" role="group" aria-label={tr('Schnellfilter')}>
+  {#if !mobile.current}{@render metadata()}{/if}
   {#each quick as q}
     <button
       class="soft"
@@ -201,7 +209,13 @@
       onclick={() =>
         change((p) => (p.has(q.key) ? p.delete(q.key) : p.set(q.key, '1')))}
     >
-      <q.icon size={16} />{q.name}
+      <q.icon size={16} />
+      {#if q.key === 'manual' || q.key === 'pictures'}
+        <span class="long">{q.name}</span>
+        <span class="short">
+          {q.key === 'manual' ? tr('Manuell') : tr('Mit Fotos')}
+        </span>
+      {:else}{q.name}{/if}
     </button>
   {/each}
 </div>
@@ -247,6 +261,9 @@
       <X />
     </button>
   </div>
+  {#if mobile.current}<div class="compact-tools">
+      {@render manageTags()}{@render metadata()}
+    </div>{/if}
   {@render filters()}
   <button class="primary sticky bottom-0 w-full" onclick={() => drawer.close()}>
     {result.data?.total ?? 0}
@@ -255,6 +272,10 @@
 </dialog>
 
 <style>
+  .short,
+  .compact-tools {
+    display: none;
+  }
   .quick-strip {
     display: flex;
     gap: 8px;
@@ -286,5 +307,39 @@
   .filter-launch {
     min-height: 44px;
     min-width: 44px;
+  }
+  @media (max-width: 840px) {
+    .library-title {
+      margin-bottom: 14px;
+    }
+    .library-title h1 {
+      font-size: clamp(1.5rem, 6.6vw, 1.9rem);
+    }
+    .quick-strip {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      padding: 0;
+      overflow: visible;
+      margin-bottom: 12px;
+    }
+    .quick-strip button.soft {
+      min-height: 44px;
+      padding: 8px;
+      font-size: 0.83rem;
+      gap: 7px;
+    }
+    .long {
+      display: none;
+    }
+    .short {
+      display: inline;
+    }
+    .compact-tools {
+      display: grid;
+      margin-bottom: 20px;
+    }
+    .compact-tools select {
+      max-width: 100%;
+    }
   }
 </style>

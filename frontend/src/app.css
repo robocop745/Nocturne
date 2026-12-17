@@ -638,9 +638,45 @@ aside .signout {
     color: var(--violet);
   }
   .rail {
-    grid-auto-columns: min(78vw, 310px);
+    grid-auto-columns: 100%;
+    scroll-snap-type: x mandatory;
     gap: 12px;
     scrollbar-width: none;
+    padding-bottom: 0;
+  }
+  .rail-section {
+    margin-bottom: 26px;
+  }
+  .rail-section .row {
+    margin-bottom: 10px;
+  }
+  .rail-section .icon {
+    width: 44px;
+    min-height: 44px;
+  }
+  .rail-section h2 {
+    font-size: clamp(1.05rem, 4.8vw, 1.28rem);
+  }
+  .rail-section h2 a {
+    overflow-wrap: anywhere;
+  }
+  .rail .card h3 {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .rail .card > .muted {
+    overflow-wrap: anywhere;
+  }
+  @media (min-width: 600px) {
+    .rail:has(> :nth-child(2)) {
+      grid-auto-columns: calc((100% - 12px) / 2);
+    }
+    .rail:not(:has(> :nth-child(2))) {
+      grid-auto-columns: min(100%, 420px);
+    }
   }
   .profiles {
     grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));

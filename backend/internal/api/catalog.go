@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type obj = map[string]any
@@ -206,6 +208,50 @@ func (c catalog) directory(kind string, id int64) (any, error) {
 		Metadata map[string]string `json:"metadata"`
 	}{selected, cards, filtered, children, meta}, nil
 }
+func resolutionFacets(facets map[string][]entity, counts map[string]int) {
+	for id, tier := range search.Tiers {
+		facets["resolutions"] = append(facets["resolutions"], entity{ID: id, Name: tier, Count: counts[tier]})
+	}
+	sort.Slice(facets["resolutions"], func(i, j int) bool { return facets["resolutions"][i].ID > facets["resolutions"][j].ID })
+}
+
+// An unfiltered page needs no text ranking. During a rebuild the directory
+// counts already describe the whole authorized catalogue. Read only the
+// remaining tier counts and this page's IDs from the same SQL projection.
+func (c catalog) browse(facets map[string][]entity, page int) (any, error) {
+	rows, err := c.s.db.QueryContext(c.r.Context(), `SELECT id,coalesce(resolution_tier,'')
+ FROM search_scenes WHERE id IN (SELECT scene_id FROM visible_ids($1))
+ ORDER BY added_at_unix DESC,id DESC`, c.uid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := map[string]int{}
+	ids := []int64{}
+	total := 0
+	for rows.Next() {
+		var id int64
+		var tier string
+		if err := rows.Scan(&id, &tier); err != nil {
+			return nil, err
+		}
+		counts[tier]++
+		if total >= (page-1)*search.PageSize && len(ids) < search.PageSize {
+			ids = append(ids, id)
+		}
+		total++
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	cards, err := c.cards("hits", 0, ids)
+	if err != nil {
+		return nil, err
+	}
+	resolutionFacets(facets, counts)
+	return obj{"scenes": cards, "total": total, "facets": facets}, nil
+}
+
 func (c catalog) find(suggest bool) (any, error) {
 	ctx := c.r.Context()
 	facets := map[string][]entity{}
@@ -220,17 +266,24 @@ func (c catalog) find(suggest bool) (any, error) {
 	for _, v := range facets["tags"] {
 		fields[v.ID] = map[string]string{"custom": "custom_ids", "local": "tag_ids", "stashdb": "tag_ids", "whisparr": "whisparr_tag_ids"}[v.Source]
 	}
-	f, e := search.Parse(c.r.URL.Query(), fields)
+	params := c.r.URL.Query()
+	f, e := search.Parse(params, fields)
 	if e != nil {
 		return nil, e
+	}
+	index := c.s.index
+	delete(params, "page")
+	plain := !suggest && len(params) == 0
+	if plain && !index.Ready(c.revision) {
+		return c.browse(facets, f.Page)
 	}
 	// Apply completeness filters to the authorized scope before facet counts and paging.
 	rows, e := c.s.db.QueryContext(ctx, `SELECT s.id,
  CASE $4::text WHEN 'thumbnail' THEN coalesce(s.poster,'') WHEN 'trickplay' THEN s.path ELSE '' END
  FROM scenes s LEFT JOIN user_scene_interactions i ON i.scene_id=s.id AND i.user_id=$1
- WHERE s.id IN (SELECT scene_id FROM visible_ids($1)) AND (NOT $5 OR s.manual) AND (NOT s.photo_only OR $4 <> 'trickplay') AND (NOT $2 OR i.favorite) AND (NOT $3 OR coalesce(i.watch_count,0)=0)
+ WHERE s.id IN (SELECT scene_id FROM visible_ids($1)) AND (NOT $6 OR s.has_pictures) AND (NOT $5 OR s.manual) AND (NOT s.photo_only OR $4 <> 'trickplay') AND (NOT $2 OR i.favorite) AND (NOT $3 OR coalesce(i.watch_count,0)=0)
  AND ($4 <> 'performers' OR NOT EXISTS (SELECT FROM scene_performers sp WHERE sp.scene_id=s.id))
- AND ($4 <> 'tags' OR NOT EXISTS (SELECT FROM scene_tags st JOIN tags t ON t.id=st.tag_id WHERE st.scene_id=s.id AND t.source IN ('stashdb','whisparr')))`, c.uid, f.Favorite, f.Unseen, f.Missing, f.Manual)
+ AND ($4 <> 'tags' OR NOT EXISTS (SELECT FROM scene_tags st JOIN tags t ON t.id=st.tag_id WHERE st.scene_id=s.id AND t.source IN ('stashdb','whisparr')))`, c.uid, f.Favorite, f.Unseen, f.Missing, f.Manual, f.Pictures)
 	if e != nil {
 		return nil, e
 	}
@@ -262,11 +315,25 @@ func (c catalog) find(suggest bool) (any, error) {
 	if e = rows.Err(); e != nil {
 		return nil, e
 	}
-	index := c.s.index
-	if e = index.Sync(ctx, false); e != nil {
-		return nil, e
+	if !plain && !index.Ready(c.revision) {
+		if e = index.Sync(ctx, false); e != nil {
+			return nil, e
+		}
 	}
-	res, e := index.Find(ctx, f, ids, false)
+	// SQL has already applied the live photo flag. Do not intersect it with
+	// an older indexed flag while the scanner is publishing a batch.
+	f.Pictures = false
+	searchCtx := ctx
+	if plain {
+		// Leave time for the SQL fallback within the HTTP write deadline.
+		var cancel context.CancelFunc
+		searchCtx, cancel = context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+	}
+	res, e := index.Find(searchCtx, f, ids, false)
+	if e != nil && plain && ctx.Err() == nil {
+		return c.browse(facets, f.Page)
+	}
 	if e != nil {
 		return nil, e
 	}
@@ -322,10 +389,7 @@ func (c catalog) find(suggest bool) (any, error) {
 	for i, v := range facets["studios"] {
 		facets["studios"][i].Count += subcounts[v.ID]
 	}
-	for id, tier := range search.Tiers {
-		facets["resolutions"] = append(facets["resolutions"], entity{ID: id, Name: tier, Count: d["resolution_tier"][tier]})
-	}
-	sort.Slice(facets["resolutions"], func(i, j int) bool { return facets["resolutions"][i].ID > facets["resolutions"][j].ID })
+	resolutionFacets(facets, d["resolution_tier"])
 	return obj{"scenes": cards, "total": res.TotalHits, "facets": facets}, nil
 }
 func (s *server) catalogRoutes(router chi.Router, k signingKey, images string) {

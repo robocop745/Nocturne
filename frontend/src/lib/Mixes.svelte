@@ -9,6 +9,8 @@
   import Sparkles from '@lucide/svelte/icons/sparkles';
   import Heart from '@lucide/svelte/icons/heart';
   import Trash from '@lucide/svelte/icons/trash-2';
+  import ChevronLeft from '@lucide/svelte/icons/chevron-left';
+  import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Plus from '@lucide/svelte/icons/plus';
 
   let { library = false }: { library?: boolean } = $props();
@@ -55,10 +57,21 @@
     return params.toString();
   });
   let strip: HTMLDivElement;
+  let position = $state(0);
+  function step() {
+    return (
+      (strip.children[1] as HTMLElement).offsetLeft -
+      (strip.children[0] as HTMLElement).offsetLeft
+    );
+  }
+  function navigate(delta: number) {
+    strip.scrollBy({ left: delta * step(), behavior: 'smooth' });
+  }
   $effect(() => {
     if (saved.data && strip) {
       const active = strip.querySelector<HTMLElement>('.current');
       strip.scrollLeft = active?.offsetLeft ?? 0;
+      position = Math.round(strip.scrollLeft / step());
     }
   });
   let name = $state(''),
@@ -106,6 +119,24 @@
     {:else}<a href="/library" class="accent text-sm">
         {tr('Mixe verwalten')}
       </a>{/if}
+    <div class="pager">
+      <button
+        class="icon"
+        aria-label={tr('Vorheriger Mix')}
+        disabled={position === 0}
+        onclick={() => navigate(-1)}
+      >
+        <ChevronLeft size={20} />
+      </button>
+      <button
+        class="icon"
+        aria-label={tr('Nächster Mix')}
+        disabled={position >= mixes.length - 1}
+        onclick={() => navigate(1)}
+      >
+        <ChevronRight size={20} />
+      </button>
+    </div>
   </div>
   {#if library && editing && query}
     <form
@@ -130,7 +161,11 @@
       {tr('Erneut versuchen')}
     </button>{/if}
   {#if message}<p role="status" class="muted text-sm">{message}</p>{/if}
-  <div class="strip" bind:this={strip}>
+  <div
+    class="strip"
+    bind:this={strip}
+    onscroll={() => (position = Math.round(strip.scrollLeft / step()))}
+  >
     {#each mixes as mix (mix.item?.id ?? mix.query)}
       {@const current = library && query === mix.query}
       <div class="mix {mix.tone}" class:current>
@@ -317,6 +352,95 @@
   }
   .current {
     box-shadow: inset 0 0 0 2px var(--ink);
+  }
+  .pager {
+    display: none;
+  }
+  @media (max-width: 840px) {
+    .mixes {
+      margin-bottom: 1.1rem;
+    }
+    .row {
+      gap: 0.4rem;
+      margin-bottom: 4px;
+      flex-wrap: wrap;
+    }
+    .row h2 {
+      margin-right: auto;
+      font-size: 1.15rem;
+    }
+    .row .accent {
+      font-size: 0.825rem;
+    }
+    .row .accent:disabled {
+      display: none;
+    }
+    .pager {
+      display: flex;
+    }
+    .pager button {
+      width: 44px;
+    }
+    .pager button:disabled {
+      opacity: 0.32;
+    }
+    .strip {
+      scrollbar-width: none;
+      scroll-snap-type: x mandatory;
+      padding: 0;
+    }
+    .mix {
+      flex: 0 0 100%;
+      border-radius: 16px;
+    }
+    .mix a {
+      display: grid;
+      grid-template-columns: 36px minmax(0, 1fr) 28px;
+      grid-template-rows: auto auto;
+      gap: 3px 12px;
+      padding: 16px 14px;
+      align-content: center;
+    }
+    .symbol,
+    .launch {
+      grid-row: 1 / 3;
+      align-self: center;
+      margin: 0;
+      width: 36px;
+      height: 36px;
+    }
+    .launch {
+      position: relative;
+      inset: auto;
+      grid-column: 3;
+      width: 28px;
+      height: 28px;
+    }
+    .mix strong,
+    .description {
+      grid-column: 2;
+      margin: 0;
+    }
+    .mix strong {
+      font-size: 1rem;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      line-height: 1.3;
+    }
+    .description {
+      font-size: 0.8rem;
+      line-height: 1.35;
+    }
+    .mix:has(button) .launch {
+      display: none;
+    }
+    .mix:has(button) a {
+      padding-right: 22px;
+    }
+    .mix button {
+      right: 6px;
+      top: calc(50% - 22px);
+    }
   }
   @media (hover: hover) and (prefers-reduced-motion: no-preference) {
     .mix:hover {

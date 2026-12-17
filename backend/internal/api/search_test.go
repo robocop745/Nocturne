@@ -107,6 +107,49 @@ func TestSearchIntegration(t *testing.T) {
 			t.Fatal(raw)
 		}
 	}
+	// A cold or rebuilding index must not block unfiltered browsing. The SQL
+	// path must keep the same allow/deny rules, counts and signed covers.
+	s.index = search.New(pool, "http://127.0.0.1:1", "")
+	check("", 1)
+	check("page=1", 1)
+	// A temporary denial on a photo set must also invalidate cached entities.
+	setID := key("INSERT INTO picture_sets(scene_id,directory) VALUES($1,'Pictures')", sid)
+	exec("INSERT INTO set_tags VALUES($1,$2)", setID, b)
+	check("", 0)
+	exec("DELETE FROM picture_sets WHERE id=$1", setID)
+	check("", 1)
+	s.index = idx
+	if err := idx.Sync(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	rev, err := idx.Revision(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec("UPDATE scenes SET picture_count=1,has_pictures=true WHERE id=$1", sid)
+	exec("UPDATE scenes SET picture_count=2 WHERE id=$1", sid)
+	if after, err := idx.Revision(ctx); err != nil || rev != after {
+		t.Fatal("photos invalidated catalogue", after, err)
+	}
+	check("pictures=1", 1)
+	check("has_pictures=true&q=ballgag", 1)
+	var pending int
+	if err := pool.QueryRow("SELECT count(*) FROM photo_index_queue WHERE scene_id=$1", sid).Scan(&pending); err != nil || pending != 1 {
+		t.Fatal("read waited for photo indexing", pending, err)
+	}
+	for _, want := range []int{1, 0} {
+		if want == 0 {
+			exec("UPDATE scenes SET picture_count=0,has_pictures=false WHERE id=$1", sid)
+			check("pictures=1", 0)
+		}
+		if err := idx.Sync(ctx, false); err != nil {
+			t.Fatal(err)
+		}
+		res, err := idx.Find(ctx, search.Filters{Page: 1, Pictures: true}, []int64{sid}, false)
+		if err != nil || res.TotalHits != want {
+			t.Fatal("photo index", res.TotalHits, err)
+		}
+	}
 	check("q=Aurrora", 1)
 	check("q=ballgag", 1)
 	check("q=ballgags", 1)

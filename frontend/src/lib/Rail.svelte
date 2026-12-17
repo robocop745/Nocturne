@@ -24,7 +24,13 @@
     return { destroy: () => observer.disconnect() };
   }
   function shift(direction: number) {
-    rail?.scrollBy({ left: width * 0.86 * direction, behavior: 'smooth' });
+    if (!rail) return;
+    const step = (rail.children[1] as HTMLElement | undefined)?.offsetLeft;
+    const first = (rail.children[0] as HTMLElement | undefined)?.offsetLeft;
+    if (step === undefined || first === undefined) return;
+    const stride = step - first;
+    const visible = Math.max(1, Math.round(width / stride));
+    rail.scrollBy({ left: stride * visible * direction, behavior: 'smooth' });
   }
 </script>
 

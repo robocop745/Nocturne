@@ -656,3 +656,33 @@ test('mobile maintenance distinguishes playback hold and CPU fallback', async ({
   await expect(page.getByText(/Geschätzte Restzeit/)).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
+
+test('mobile rows snap to whole cards and all quick filters fit', async ({ page }) => {
+  await page.route('**/api/home', async (route) => {
+    const home = await (await route.fetch()).json();
+    home.resume.push({ ...home.resume[0], id: 8, title: 'Nächste Szene' });
+    await route.fulfill({ json: home });
+  });
+  for (const width of [320, 390, 433, 471]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('/');
+    const row = page.locator('.rail').first();
+    await expect(row.locator('.card')).toHaveCount(2);
+    for (const strip of [row, page.locator('.strip')]) {
+      expect(await strip.evaluate(el => el.clientWidth === el.firstElementChild.offsetWidth)).toBe(true);
+    }
+    await page.getByRole('button', { name: 'Nächster Mix' }).click();
+    await expect(page.getByRole('link', { name: 'Szenen mit Foto-Set' })).toBeInViewport({ratio: 0.99});
+    await page.locator('.rail-section').first().getByRole('button', { name: 'Weiter' }).click();
+    await expect(row.getByText('Nächste Szene')).toBeInViewport({ratio: 0.99});
+    await page.goto('/library');
+    const filters = page.getByRole('group', {name:'Schnellfilter'});
+    await expect(filters.getByRole('button')).toHaveCount(4);
+    expect(await filters.evaluate(el=>el.clientWidth === el.scrollWidth)).toBe(true);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+  }
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  await expect(page.getByRole('link', {name:/Tags verwalten/})).toBeVisible();
+  await page.getByLabel('Metadaten prüfen').selectOption('thumbnail');
+  await expect(page).toHaveURL(/missing=thumbnail/);
+});

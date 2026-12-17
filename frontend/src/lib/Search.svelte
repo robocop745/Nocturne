@@ -2,6 +2,7 @@
   import { tr } from '$lib/i18n.svelte';
   import { goto, afterNavigate } from '$app/navigation';
   import { page } from '$app/state';
+  import { MediaQuery } from 'svelte/reactivity';
   import Search from '@lucide/svelte/icons/search';
   import X from '@lucide/svelte/icons/x';
   import Film from '@lucide/svelte/icons/film';
@@ -10,6 +11,7 @@
   import { resource } from './resource.svelte';
   import type { Suggestions } from './catalog';
   import { onDestroy, onMount } from 'svelte';
+  const narrow = new MediaQuery('(max-width: 400px)');
   let term = $state(''),
     open = $state(false),
     input: HTMLInputElement;
@@ -73,7 +75,7 @@
     aria-label={tr('Suche')}
     bind:this={input}
     autocomplete="off"
-    placeholder={tr('Szenen, Performer, Tags …')}
+    placeholder={narrow.current ? tr('Suche') : tr('Szenen, Performer, Tags …')}
     bind:value={term}
     onfocus={() => (open = true)}
     oninput={typing}
