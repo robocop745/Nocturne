@@ -559,7 +559,7 @@
       >
         <option value="original">
           Original
-        </option>{#each [1080, 720, 480] as q}<option value={q}>
+        </option>{#each ['1080', '720', '480'] as q}<option value={q}>
             {q}p
           </option>{/each}
       </select>

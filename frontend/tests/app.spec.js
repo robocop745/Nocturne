@@ -24,6 +24,24 @@ test('dashboard, autocomplete, URL filters and history', async ({ page }) => {
   await page.getByLabel('Suche', { exact: true }).fill('test');
   await expect(page).toHaveURL(/q=test/);
 });
+test('quality selector keeps its label after each stream switch', async ({ page }) => {
+  await page.goto('/scenes/3');
+  await page.locator('.surface').click();
+  await expect(page.getByText('Direct Play', { exact: true })).toBeVisible();
+  const quality = page.getByLabel('Qualität');
+  for (const value of ['480', '720', '1080', 'original']) {
+    const playback = page.waitForResponse((response) =>
+      response.url().includes('/playback?quality=' + value + '&'),
+    );
+    await quality.selectOption(value);
+    await playback;
+    await expect(quality).toHaveValue(value);
+    await expect(quality.locator('option:checked')).toHaveText(
+      value === 'original' ? 'Original' : value + 'p',
+    );
+  }
+});
+
 test('resume, progress, trickplay, quality and transcode seek', async ({
   page,
 }) => {
