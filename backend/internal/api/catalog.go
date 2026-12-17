@@ -42,7 +42,8 @@ type catalog struct {
 	revision int64
 }
 
-func (c catalog) entities(kind string) ([]entity, error) {
+func (c catalog) entities(kind string) ([]entity, error) { return c.entityList(kind, 0) }
+func (c catalog) entityList(kind string, selected int64) ([]entity, error) {
 	// Cache only unsigned rows. Each request gets fresh session-bound URLs
 	// and an independent count slice for the current Meilisearch facets.
 	key := directoryKey{c.uid, c.revision, kind}
@@ -64,7 +65,7 @@ func (c catalog) entities(kind string) ([]entity, error) {
 	}
 	result := slices.Clone(list)
 	for i, v := range result {
-		if v.hasImage {
+		if v.hasImage && (selected == 0 || selected == v.ID || selected == v.Parent) {
 			result[i].Image = c.k.url(c.r, strings.TrimSuffix(kind, "s"), v.ID)
 		}
 	}
@@ -98,13 +99,27 @@ func (c catalog) queryEntities(kind string) ([]entity, error) {
 	}
 	return list, rows.Err()
 }
+
+const pageSize = search.PageSize
+
+func pageOffset(r *http.Request, key string) (int, error) {
+	raw := r.URL.Query().Get(key)
+	if raw == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > 1000000 {
+		return 0, search.Invalid
+	}
+	return (n - 1) * pageSize, nil
+}
 func (c catalog) cards(kind string, id int64, ids []int64) ([]obj, error) {
 	suffix := map[string]string{
 		"recent":     " ORDER BY s.added_at DESC,s.id DESC LIMIT 20",
 		"resume":     " AND i.progress_seconds>0 ORDER BY i.updated_at DESC LIMIT 20",
 		"favorites":  " AND i.favorite ORDER BY i.updated_at DESC LIMIT 20",
-		"performers": " AND EXISTS(SELECT FROM scene_performers WHERE scene_id=s.id AND performer_id=$2) ORDER BY s.added_at DESC",
-		"studios":    " AND (st.id=$2 OR st.parent_id=$2) ORDER BY s.added_at DESC",
+		"performers": " AND EXISTS(SELECT FROM scene_performers WHERE scene_id=s.id AND performer_id=$2) ORDER BY s.added_at DESC,s.id DESC LIMIT 36 OFFSET $3",
+		"studios":    " AND (st.id=$2 OR st.parent_id=$2) ORDER BY s.added_at DESC,s.id DESC LIMIT 36 OFFSET $3",
 		"hits":       " AND s.id IN (SELECT value::bigint FROM jsonb_array_elements_text($2::jsonb)) ORDER BY array_position(ARRAY(SELECT value::bigint FROM jsonb_array_elements_text($2::jsonb)),s.id)",
 	}[kind]
 	args := []any{c.uid}
@@ -115,7 +130,11 @@ func (c catalog) cards(kind string, id int64, ids []int64) ([]obj, error) {
 		data, _ := json.Marshal(ids)
 		args = append(args, string(data))
 	} else if id > 0 {
-		args = append(args, id)
+		offset, err := pageOffset(c.r, "page")
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, id, offset)
 	}
 	rows, e := c.s.db.QueryContext(c.r.Context(), `SELECT s.id,s.poster IS NOT NULL,jsonb_strip_nulls(jsonb_build_object(
  'id',s.id,'title',s.title,'manual',s.manual,'photo_only',s.photo_only,'duration_seconds',coalesce(s.duration_seconds,0),'width',coalesce(s.width,0),'height',coalesce(s.height,0),
@@ -156,12 +175,12 @@ func (c catalog) home() (any, error) {
 		}
 		out[name] = cards
 	}
-	sets, e := c.s.sets(c.r, c.k, c.uid, 0)
-	out["sets"] = sets[:min(len(sets), 20)]
+	sets, _, e := c.s.covers(c.r, c.k, c.uid, "", 0, 20, 0)
+	out["sets"] = sets
 	return out, e
 }
 func (c catalog) directory(kind string, id int64) (any, error) {
-	list, e := c.entities(kind)
+	list, e := c.entityList(kind, id)
 	if e != nil || id == 0 {
 		return list, e
 	}
@@ -182,19 +201,13 @@ func (c catalog) directory(kind string, id int64) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	allowed := map[int64]bool{}
-	for _, card := range cards {
-		allowed[card["id"].(int64)] = true
-	}
-	sets, e := c.s.sets(c.r, c.k, c.uid, 0)
+	offset, e := pageOffset(c.r, "set_page")
 	if e != nil {
 		return nil, e
 	}
-	filtered := []photoSet{}
-	for _, set := range sets {
-		if allowed[set.Scene] {
-			filtered = append(filtered, set)
-		}
+	sets, total, e := c.s.covers(c.r, c.k, c.uid, kind, id, pageSize, offset)
+	if e != nil {
+		return nil, e
 	}
 	meta := map[string]string{}
 	if selected.Gender != "" {
@@ -203,10 +216,11 @@ func (c catalog) directory(kind string, id int64) (any, error) {
 	return struct {
 		entity
 		Scenes   []obj             `json:"scenes"`
+		SetCount int               `json:"set_count"`
 		Sets     []photoSet        `json:"sets"`
 		Studios  []entity          `json:"studios"`
 		Metadata map[string]string `json:"metadata"`
-	}{selected, cards, filtered, children, meta}, nil
+	}{selected, cards, total, sets, children, meta}, nil
 }
 func resolutionFacets(facets map[string][]entity, counts map[string]int) {
 	for id, tier := range search.Tiers {
@@ -215,13 +229,58 @@ func resolutionFacets(facets map[string][]entity, counts map[string]int) {
 	sort.Slice(facets["resolutions"], func(i, j int) bool { return facets["resolutions"][i].ID > facets["resolutions"][j].ID })
 }
 
-// An unfiltered page needs no text ranking. During a rebuild the directory
-// counts already describe the whole authorized catalogue. Read only the
-// remaining tier counts and this page's IDs from the same SQL projection.
-func (c catalog) browse(facets map[string][]entity, page int) (any, error) {
+// A scope from find already contains only authorized IDs. Count facets on
+// precisely this set while the index writer catches up. Preserve directory
+// permissions by updating counts only on existing per-user entities.
+func (c catalog) scopeCounts(facets map[string][]entity, ids []int64) error {
+	rows, err := c.s.db.QueryContext(c.r.Context(), `WITH scope AS MATERIALIZED (
+ SELECT id,studio_id FROM scenes WHERE id=ANY($1::bigint[])
+ ), labels AS (
+ SELECT x.scene_id,x.tag_id FROM scene_tags x JOIN scope s ON x.scene_id=s.id
+ UNION SELECT ps.scene_id,x.tag_id FROM set_tags x JOIN picture_sets ps ON ps.id=x.set_id JOIN scope s ON ps.scene_id=s.id
+ )
+ SELECT 'tags',tag_id,count(*) FROM labels GROUP BY tag_id
+ UNION ALL SELECT 'performers',performer_id,count(*) FROM scope s JOIN scene_performers x ON s.id=x.scene_id GROUP BY performer_id
+ UNION ALL SELECT 'studios',st.id,count(*) FROM scope s JOIN studios sub ON sub.id=s.studio_id JOIN studios st ON st.id=sub.id OR st.id=sub.parent_id GROUP BY st.id`, ids)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	counts := map[string]map[int64]int{"tags": {}, "performers": {}, "studios": {}}
+	for rows.Next() {
+		var kind string
+		var id int64
+		var n int
+		if err := rows.Scan(&kind, &id, &n); err != nil {
+			return err
+		}
+		counts[kind][id] = n
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for kind, list := range facets {
+		for i, v := range list {
+			list[i].Count = counts[kind][v.ID]
+		}
+	}
+	return nil
+}
+
+// An unfiltered page needs no text ranking. A nil scope means all visible
+// scenes, an empty non-nil scope must return no matches.
+func (c catalog) browse(facets map[string][]entity, page int, scope []int64) (any, error) {
+	where := "id IN (SELECT scene_id FROM visible_ids($1))"
+	var arg any = c.uid
+	if scope != nil {
+		if err := c.scopeCounts(facets, scope); err != nil {
+			return nil, err
+		}
+		where = "id=ANY($1::bigint[])"
+		arg = scope
+	}
 	rows, err := c.s.db.QueryContext(c.r.Context(), `SELECT id,coalesce(resolution_tier,'')
- FROM search_scenes WHERE id IN (SELECT scene_id FROM visible_ids($1))
- ORDER BY added_at_unix DESC,id DESC`, c.uid)
+ FROM search_scenes WHERE `+where+" ORDER BY added_at_unix DESC,id DESC", arg)
 	if err != nil {
 		return nil, err
 	}
@@ -275,20 +334,21 @@ func (c catalog) find(suggest bool) (any, error) {
 	delete(params, "page")
 	plain := !suggest && len(params) == 0
 	if plain && !index.Ready(c.revision) {
-		return c.browse(facets, f.Page)
+		return c.browse(facets, f.Page, nil)
 	}
 	// Apply completeness filters to the authorized scope before facet counts and paging.
 	rows, e := c.s.db.QueryContext(ctx, `SELECT s.id,
- CASE $4::text WHEN 'thumbnail' THEN coalesce(s.poster,'') WHEN 'trickplay' THEN s.path ELSE '' END
+ CASE $4::text WHEN 'thumbnail' THEN coalesce(s.poster,'') ELSE '' END
  FROM scenes s LEFT JOIN user_scene_interactions i ON i.scene_id=s.id AND i.user_id=$1
  WHERE s.id IN (SELECT scene_id FROM visible_ids($1)) AND (NOT $6 OR s.has_pictures) AND (NOT $5 OR s.manual) AND (NOT s.photo_only OR $4 <> 'trickplay') AND (NOT $2 OR i.favorite) AND (NOT $3 OR coalesce(i.watch_count,0)=0)
+ AND ($4 <> 'trickplay' OR NOT EXISTS (SELECT FROM preview_ready r WHERE r.scene_id=s.id AND r.path=s.path))
  AND ($4 <> 'performers' OR NOT EXISTS (SELECT FROM scene_performers sp WHERE sp.scene_id=s.id))
  AND ($4 <> 'tags' OR NOT EXISTS (SELECT FROM scene_tags st JOIN tags t ON t.id=st.tag_id WHERE st.scene_id=s.id AND t.source IN ('stashdb','whisparr')))`, c.uid, f.Favorite, f.Unseen, f.Missing, f.Manual, f.Pictures)
 	if e != nil {
 		return nil, e
 	}
 	defer rows.Close()
-	var ids []int64
+	ids := []int64{}
 	var images *os.Root
 	if f.Missing == "thumbnail" {
 		images, _ = os.OpenRoot(c.images)
@@ -307,16 +367,17 @@ func (c catalog) find(suggest bool) (any, error) {
 				continue
 			}
 		}
-		if f.Missing == "trickplay" && c.s.previews != nil && c.s.previews.Available(id, asset) {
-			continue
-		}
 		ids = append(ids, id)
 	}
 	if e = rows.Err(); e != nil {
 		return nil, e
 	}
+	if !suggest && !plain && f.ScopedOnly() && !index.Ready(c.revision) {
+		index.Changed()
+		return c.browse(facets, f.Page, ids)
+	}
 	if !plain && !index.Ready(c.revision) {
-		if e = index.Sync(ctx, false); e != nil {
+		if e = index.Await(ctx, c.revision); e != nil {
 			return nil, e
 		}
 	}
@@ -332,7 +393,7 @@ func (c catalog) find(suggest bool) (any, error) {
 	}
 	res, e := index.Find(searchCtx, f, ids, false)
 	if e != nil && plain && ctx.Err() == nil {
-		return c.browse(facets, f.Page)
+		return c.browse(facets, f.Page, nil)
 	}
 	if e != nil {
 		return nil, e

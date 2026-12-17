@@ -904,3 +904,66 @@ test('compact grids and removable filters survive narrow screens and long names'
   await page.getByRole('button', { name: 'Große Karten' }).click();
   await expect(grid).not.toHaveClass(/compact/);
 });
+
+test('account checkboxes show native state and submit independent values', async ({ page }) => {
+  let saved;
+  await page.route('**/api/admin/users', route => {
+    if (route.request().method() === 'POST') {
+      saved = route.request().postDataJSON();
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ json: { users: [], tags: [] } });
+  });
+  await page.goto('/admin');
+  await page.getByRole('button', { name: 'Konten', exact: true }).click();
+  await page.getByText('Konto anlegen').click();
+  const enabled = page.getByRole('checkbox', { name: 'Konto aktiv' });
+  const whitelist = page.getByRole('checkbox', { name: 'Whitelist erzwingen' });
+  await expect(enabled).toBeChecked();
+  await expect(whitelist).not.toBeChecked();
+  for (const box of [enabled, whitelist]) {
+    await expect(box).not.toHaveCSS('appearance', 'none');
+    await expect(box).toHaveCSS('padding', '0px');
+  }
+  await page.getByText('Konto aktiv', { exact: true }).click();
+  await whitelist.focus();
+  await page.keyboard.press('Space');
+  await expect(enabled).not.toBeChecked();
+  await expect(whitelist).toBeChecked();
+  await page.getByLabel('Benutzername').fill('tester');
+  await page.getByLabel('Passwort', { exact: true }).fill('test-password-12345');
+  await page.getByText('Konto speichern').click();
+  await expect.poll(() => saved).toMatchObject({ enabled: false, whitelist: true, role: 'user' });
+});
+
+test('player retries an unacknowledged completion with one stable ID', async ({ page }) => {
+  const keys = [];
+  await page.route('**/interaction', route => {
+    const body = route.request().postDataJSON();
+    if (body.ended) {
+      keys.push(body.playback_id);
+      if (keys.length === 1) return route.fulfill({ status: 503 });
+    }
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto('/scenes/3');
+  await page.locator('.surface').click();
+  const video = page.locator('video');
+  await expect.poll(() => video.evaluate(v => v.paused)).toBe(false);
+  await video.dispatchEvent('ended');
+  await expect.poll(() => keys.length).toBe(2);
+  expect(keys[0]).toMatch(/^[a-f0-9]{32}$/);
+  expect(keys[1]).toBe(keys[0]);
+});
+
+test('profile pages preserve the independent scene and photo offsets', async ({page}) => {
+  await page.route('**/api/studios/4*', async route => {
+    const data = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...data, count: 72, set_count: 70 } });
+  });
+  await page.goto('/studios/4');
+  await page.getByRole('navigation', {name:'Szenen'}).getByText('Weiter').click();
+  await expect(page).toHaveURL(/4\?page=2$/);
+  await page.getByRole('navigation', {name:'Foto-Sets'}).getByText('Weiter').click();
+  await expect(page).toHaveURL(/page=2&set_page=2$/);
+});

@@ -58,6 +58,43 @@ func (k signingKey) sign(r *http.Request, path string, ttl time.Duration) string
 	expiry := strconv.FormatInt(time.Now().Add(ttl).Unix(), 10)
 	return path + "?expires=" + expiry + "&sig=" + k.mac(r, path, expiry)
 }
+
+// Select the authorized page before computing picture counts and signing covers.
+// The scene detail endpoint still loads the full album for its gallery.
+func (s *server) covers(r *http.Request, k signingKey, uid int64, kind string, id int64, limit, offset int) ([]photoSet, int, error) {
+	scope := map[string]string{
+		"performers": " AND EXISTS(SELECT FROM scene_performers x WHERE x.scene_id=s.id AND x.performer_id=$2)",
+		"studios":    " AND (s.studio_id=$2 OR s.studio_id IN (SELECT id FROM studios WHERE parent_id=$2))",
+		"":           " AND $2::bigint=0",
+	}[kind]
+	if scope == "" {
+		return nil, 0, os.ErrInvalid
+	}
+	rows, e := s.db.QueryContext(r.Context(), `WITH authorized AS MATERIALIZED (
+ SELECT ps.id,ps.scene_id,ps.added_at FROM picture_sets ps JOIN scenes s ON s.id=ps.scene_id
+ WHERE ps.scene_id IN (SELECT scene_id FROM visible_ids($1)) AND EXISTS (SELECT FROM pictures p WHERE p.set_id=ps.id)`+scope+`
+ ), page AS (SELECT * FROM authorized ORDER BY added_at DESC,id LIMIT $3 OFFSET $4)
+ SELECT a.id,a.scene_id,s.title,(SELECT count(*) FROM pictures WHERE set_id=a.id),
+ (SELECT id FROM pictures WHERE set_id=a.id ORDER BY ordinal,id LIMIT 1),(SELECT count(*) FROM authorized)
+ FROM page a JOIN scenes s ON s.id=a.scene_id ORDER BY a.added_at DESC,a.id`, uid, id, limit, offset)
+	if e != nil {
+		return nil, 0, e
+	}
+	defer rows.Close()
+	sets := []photoSet{}
+	var total int
+	for rows.Next() {
+		var set photoSet
+		var cover int64
+		if e = rows.Scan(&set.ID, &set.Scene, &set.Title, &set.Count, &cover, &total); e != nil {
+			return nil, 0, e
+		}
+		set.Cover = k.url(r, "thumb", cover)
+		sets = append(sets, set)
+	}
+	return sets, total, rows.Err()
+}
+
 func (s *server) sets(r *http.Request, k signingKey, uid, id int64) ([]photoSet, error) {
 	rows, e := s.db.QueryContext(r.Context(), `SELECT set_id,scene_id,title,id,width,height,total,directory,path,manual,
  CASE WHEN $2::bigint<>0 AND pos=1 THEN coalesce((SELECT json_agg(json_build_object('id',t.id,'name',t.name,'source',t.source) ORDER BY t.name) FROM tags t JOIN set_tags a ON a.tag_id=t.id WHERE a.set_id=ranked.set_id AND (t.owner_id IS NULL OR t.owner_id=$1)),'[]') END FROM (SELECT ps.id AS set_id,s.id AS scene_id,s.title,ps.directory,p.path,ps.manual,p.id,p.width,p.height,ps.added_at,p.ordinal,count(*) OVER(PARTITION BY ps.id) AS total,row_number() OVER(PARTITION BY ps.id ORDER BY p.ordinal,p.id) AS pos
@@ -116,9 +153,18 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 			w.WriteHeader(401)
 			return
 		}
-		list, e := s.sets(r, key, u.ID, 0)
+		offset, e := pageOffset(r, "page")
+		if e != nil {
+			w.WriteHeader(400)
+			return
+		}
+		list, total, e := s.covers(r, key, u.ID, "", 0, pageSize, offset)
 		if e != nil {
 			w.WriteHeader(503)
+			return
+		}
+		if r.URL.Query().Has("page") {
+			respond(w, 200, obj{"sets": list, "total": total})
 			return
 		}
 		respond(w, 200, list)

@@ -139,6 +139,14 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 			w.WriteHeader(503)
 			return
 		}
+		// Revocation may have raced the storage check in Start.
+		if mode != "direct" {
+			if _, err := s.current(r); err != nil {
+				s.streams.Stop(client)
+				w.WriteHeader(401)
+				return
+			}
+		}
 		if s.previews != nil {
 			s.previews.Playback()
 			s.previews.Prefer(src.ID)
@@ -185,8 +193,7 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 			http.NewResponseController(w).SetWriteDeadline(time.Time{})
 			s.previews.Playback()
 			w.Header().Set("Content-Type", "video/mp4")
-			defer s.streams.Direct()()
-			http.ServeContent(w, r, name, time.Time{}, f)
+			s.serveStream(w, r, src.Owner, clientKey(r, ""), name, f, true)
 		case "preview.vtt", "sheet.webp":
 			ext := ".vtt"
 			if name == "sheet.webp" {
@@ -244,7 +251,7 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 		if name != "index.m3u8" {
 			s.previews.Playback()
 			w.Header().Set("Content-Type", "video/mp4")
-			http.ServeContent(w, r, name, time.Time{}, f)
+			s.serveStream(w, r, src.Owner, client, name, f, false)
 			return
 		}
 		data, e := io.ReadAll(f)
@@ -268,4 +275,15 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 		io.WriteString(w, strings.Join(lines, "\n"))
 	})
+}
+
+// Hide sendfile so closing the file also interrupts long range responses
+// between bounded reads. Recheck after registration to close the revoke race.
+func (s *server) serveStream(w http.ResponseWriter, r *http.Request, owner int64, client, name string, f *os.File, direct bool) {
+	defer s.streams.Track(owner, client, direct, func() { _ = f.Close() })()
+	if _, err := s.current(r); err != nil {
+		w.WriteHeader(401)
+		return
+	}
+	http.ServeContent(w, r, name, time.Time{}, struct{ io.ReadSeeker }{f})
 }

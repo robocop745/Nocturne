@@ -12,6 +12,24 @@ Nocturne ist eine selbst gehostete Streaming- und Fotogalerie-Plattform für **W
 - **Konten und Rechte** – Persönliche Favoriten, Bewertungen, Verlauf und eigene Tags. Rollen und Tag-Regeln steuern den Zugriff. TOTP mit einmaligen Wiederherstellungscodes kann für Admins oder alle Konten verpflichtend sein.
 - **Bedienung** – Dunkle Oberfläche mit Play-Overlay, Fortschrittsanzeige und „Fortsetzen“ auf der Szenenseite. Unter **Profil → Sprache** lässt sich Deutsch oder Englisch für alle Geräte des Kontos wählen. Ohne Auswahl gilt die Browsersprache mit Deutsch als Rückfall. Titel und Namen aus der Bibliothek bleiben unverändert.
 
+## Rollen und Tags
+
+| Funktion | User | Admin |
+| --- | --- | --- |
+| Freigegebene Medien ansehen, eigene Mixe, Favoriten und Bewertungen nutzen | Ja | Ja |
+| Eigene private Tags an Szenen und Foto-Sets verwalten | Ja | Ja |
+| Private Tags anderer Konten sehen oder ändern | Nein | Nein |
+| Gemeinsame lokale Tags anlegen, umbenennen und zuordnen | Nein | Ja |
+| Konten, Tag-Regeln, Whisparr, Medienzuordnung und Wartung verwalten | Nein | Ja |
+
+**Eigener Tag** bleibt privat. Als Admin kannst du unter **Tags verwalten** oder beim Zuweisen **Gemeinsam** wählen. Andere Konten sehen gemeinsame Tags an den für sie sichtbaren Medien. Ein gemeinsames Tag an einem Foto-Set kann den Zugriff auf die gesamte Szene beeinflussen. Eine aktive, leere Whitelist sperrt alle Szenen. Sperren haben auch bei Admins Vorrang.
+
+## Update nach dem [Code-Review](review.md)
+
+Vor dem Update die Datenbank sichern. Backend und Frontend neu bauen und aktualisieren, das Backend zuerst. Die Migrationen 012 und 013 laufen beim Backend-Start automatisch. Die bisherigen Einstellungen für CPU, NVIDIA und Trickplay bleiben gültig.
+
+Vorhandene Vorschauen werden einmal im Hintergrund erfasst. Währenddessen kann **Fehlendes Trickplay** noch zu viele Treffer anzeigen. Ein manueller Vollscan oder eine Neuerzeugung aller Vorschauen ist dafür unnötig. Der laufende Abgleich prüft alle 30 Minuten die registrierten Cache-Dateien. Änderungen am Quellvideo werden beim Import oder bei der Wiedergabe geprüft.
+
 ## Navigation und Kartenansicht
 
 - Auf **Home** öffnet **Fortsetzen** das zuletzt unterbrochene Video an der gespeicherten Stelle. **Details** führt ohne automatischen Start zur Szene. Weitere Videos erreichst du durch Wischen oder über die Pfeile.

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"log"
 	"nocturne/internal/cache"
+	"os"
 	"slices"
 	"time"
 )
@@ -28,16 +29,22 @@ func Start(ctx context.Context, db *sql.DB, root, cacheDir string, budget *cache
 	go func() {
 		for ctx.Err() == nil {
 			var paused bool
-			w.mu.Lock()
-			err := db.QueryRowContext(ctx, "SELECT paused FROM preview_control").Scan(&paused)
+			w.control.Lock()
+			child, cancel := context.WithTimeout(ctx, 5*time.Second)
+			err := db.QueryRowContext(child, "SELECT paused FROM preview_control").Scan(&paused)
 			if err == nil {
-				_, err = db.ExecContext(ctx, "UPDATE preview_jobs SET running=false WHERE running")
+				_, err = db.ExecContext(child, "UPDATE preview_jobs SET running=false,claim=NULL,lease_until=NULL WHERE running")
 			}
 			if err == nil {
+				w.mu.Lock()
 				w.paused = paused
+				w.mu.Unlock()
 			}
-			w.mu.Unlock()
+			cancel()
+			w.control.Unlock()
 			if err == nil {
+				go w.inventory(ctx)
+				go w.maintain(ctx)
 				for range w.workers {
 					go w.run(ctx)
 				}
@@ -79,11 +86,13 @@ func (w *Worker) enqueue(id int64, priority int) {
 	w.notify()
 }
 func (w *Worker) Pause(ctx context.Context, p bool) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
+	w.control.Lock()
+	defer w.control.Unlock()
 	if _, err := w.db.ExecContext(ctx, "UPDATE preview_control SET paused=$1", p); err != nil {
 		return err
 	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.paused = p
 	if p {
 		for _, job := range w.active {
@@ -118,6 +127,7 @@ type taskInfo struct {
 	Scene   int64  `json:"scene_id"`
 	Method  string `json:"method"`
 	Seconds int    `json:"seconds"`
+	claim   string
 	started time.Time
 	cancel  context.CancelFunc
 }
@@ -140,10 +150,11 @@ type Status struct {
 
 func (w *Worker) Status(ctx context.Context) (Status, error) {
 	var s Status
-	err := w.db.QueryRowContext(ctx, "SELECT count(*) FILTER(WHERE NOT failed AND NOT running),count(*) FILTER(WHERE failed) FROM preview_jobs").Scan(&s.Pending, &s.Failed)
+	err := w.db.QueryRowContext(ctx, "SELECT count(*) FILTER(WHERE NOT failed),count(*) FILTER(WHERE failed) FROM preview_jobs").Scan(&s.Pending, &s.Failed)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	s.Running = len(w.active)
+	s.Pending = max(0, s.Pending-s.Running)
 	var longest time.Duration
 	for _, job := range w.active {
 		elapsed := time.Since(job.started)
@@ -177,22 +188,55 @@ func (w *Worker) run(ctx context.Context) {
 		}
 	}
 }
+
+// A single backend owns the cache. Renew live tokens before releasing expired
+// reservations, including claims where the database reply was lost.
+func (w *Worker) maintain(ctx context.Context) {
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		w.mu.Lock()
+		claims := []string{}
+		for _, job := range w.active {
+			claims = append(claims, job.claim)
+		}
+		w.mu.Unlock()
+		child, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_, err := w.db.ExecContext(child, `UPDATE preview_jobs SET
+   running=coalesce(claim=ANY($1::uuid[]),false),
+   lease_until=CASE WHEN claim=ANY($1::uuid[]) THEN now()+interval '1 minute' END,
+   claim=CASE WHEN claim=ANY($1::uuid[]) THEN claim END
+   WHERE running AND (claim=ANY($1::uuid[]) OR lease_until IS NULL OR lease_until<=now())`, claims)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			log.Print("preview lease renewal failed")
+		}
+	}
+}
+
 func (w *Worker) next(ctx context.Context) bool {
 	var id, rev int64
 	var priority int
-	var path string
+	var path, claim string
 	var duration float64
 	w.mu.Lock()
-	if w.paused || time.Now().Before(w.holdUntil) {
-		w.mu.Unlock()
+	blocked := w.paused || time.Now().Before(w.holdUntil)
+	w.mu.Unlock()
+	if blocked {
 		return false
 	}
-	err := w.db.QueryRowContext(ctx, `UPDATE preview_jobs j SET running=true FROM scenes s
+	child, stop := context.WithTimeout(ctx, 5*time.Second)
+	err := w.db.QueryRowContext(child, `UPDATE preview_jobs j SET running=true,claim=gen_random_uuid(),lease_until=now()+interval '1 minute' FROM scenes s
  WHERE s.id=j.scene_id AND j.scene_id=(SELECT scene_id FROM preview_jobs WHERE NOT running AND NOT failed
  ORDER BY priority DESC,queued_at,scene_id LIMIT 1 FOR UPDATE SKIP LOCKED)
- RETURNING j.scene_id,j.revision,j.priority,s.path,coalesce(s.duration_seconds,0)`).Scan(&id, &rev, &priority, &path, &duration)
+ RETURNING j.scene_id,j.revision,j.priority,s.path,coalesce(s.duration_seconds,0),j.claim::text`).Scan(&id, &rev, &priority, &path, &duration, &claim)
+	stop()
 	if err != nil {
-		w.mu.Unlock()
 		if err != sql.ErrNoRows && ctx.Err() == nil {
 			log.Print("preview claim failed")
 		}
@@ -200,24 +244,57 @@ func (w *Worker) next(ctx context.Context) bool {
 	}
 	task, cancel := context.WithCancel(ctx)
 	start := time.Now()
-	w.active[id] = &taskInfo{Scene: id, started: start, cancel: cancel}
-	w.mu.Unlock()
-	err = w.Generate(task, id, path, duration, priority == 2)
 	w.mu.Lock()
-	defer w.mu.Unlock()
-	delete(w.active, id)
+	if w.paused || time.Now().Before(w.holdUntil) {
+		cancel()
+	}
+	w.active[id] = &taskInfo{Scene: id, started: start, cancel: cancel, claim: claim}
+	w.mu.Unlock()
+	err = task.Err()
+	if err == nil {
+		err = w.Generate(task, id, path, duration, priority == 2)
+	}
 	interrupted := task.Err() != nil
 	cancel()
 	if err != nil && !interrupted {
 		log.Printf("trickplay generation failed for scene %d", id)
 	}
-	// A requeue during generation advances revision and must survive the old result.
-	_, dbErr := w.db.ExecContext(ctx, `WITH finished AS (
- DELETE FROM preview_jobs WHERE scene_id=$1 AND revision=$2 AND $3 RETURNING scene_id)
- UPDATE preview_jobs SET running=false,failed=(revision=$2 AND $4)
- WHERE scene_id=$1 AND NOT EXISTS(SELECT FROM finished)`, id, rev, err == nil && !interrupted, err != nil && !interrupted)
-	if dbErr != nil {
+	key := ""
+	if !interrupted && err == nil {
+		key = w.availableKey(id, path)
+		if key == "" {
+			err = os.ErrNotExist
+			log.Printf("preview changed before publication scene=%d", id)
+		}
+	}
+	// Retry the same token. A newer revision stays queued, even if the previous
+	// completion committed but the acknowledgement never reached this worker.
+	var applied bool
+	for attempt := 0; attempt < 3 && ctx.Err() == nil; attempt++ {
+		child, stop := context.WithTimeout(ctx, 5*time.Second)
+		dbErr := w.db.QueryRowContext(child, `WITH finished AS (
+   DELETE FROM preview_jobs WHERE scene_id=$1 AND revision=$2 AND claim=$3 AND $4 RETURNING scene_id),
+   released AS (UPDATE preview_jobs SET running=false,claim=NULL,lease_until=NULL,failed=(revision=$2 AND $5)
+    WHERE scene_id=$1 AND claim=$3 AND NOT(revision=$2 AND $4) RETURNING scene_id),
+   published AS (INSERT INTO preview_ready SELECT s.id,$6,s.path FROM finished f JOIN scenes s ON s.id=f.scene_id
+    WHERE s.path=$7 AND $6<>'' ON CONFLICT(scene_id) DO UPDATE SET cache_key=excluded.cache_key,path=excluded.path)
+   SELECT EXISTS(SELECT FROM finished UNION ALL SELECT FROM released)`, id, rev, claim, err == nil && !interrupted, err != nil && !interrupted, key, path).Scan(&applied)
+		stop()
+		if dbErr == nil {
+			break
+		}
 		log.Printf("preview completion failed scene=%d", id)
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second << attempt):
+		}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if job := w.active[id]; job != nil && job.claim == claim {
+		delete(w.active, id)
+	}
+	if !applied {
 		return false
 	}
 	if !interrupted {

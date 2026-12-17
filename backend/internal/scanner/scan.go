@@ -20,6 +20,7 @@ import (
 
 type Info struct {
 	Previous      map[string]Picture
+	Unreadable    []string
 	Fingerprint   string
 	Duration, FPS float64
 	Bitrate       int64
@@ -181,6 +182,7 @@ func ScanCached(ctx context.Context, base, path string, cache imaging.Cache, pre
 	m := previous
 	m.Pictures = nil
 	m.Issues = nil
+	m.Unreadable = nil
 	if previous.Fingerprint != key || previous.Duration <= 0 {
 		m, e = probe(ctx, f)
 	}
@@ -285,6 +287,8 @@ func scanFolder(ctx context.Context, root *os.Root, sidecar, folder string, cach
 		if mode&os.ModeSymlink != 0 {
 			target, e := root.Stat(name)
 			if e != nil {
+				// A skipped link may previously have pointed to a readable subtree.
+				m.Unreadable = append(m.Unreadable, "/media/"+name)
 				continue
 			}
 			mode = target.Mode()

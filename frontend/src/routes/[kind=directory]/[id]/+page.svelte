@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tr } from '$lib/i18n.svelte';
   import { page } from '$app/state';
+  import Pager from '$lib/Pager.svelte';
   import Status from '$lib/Status.svelte';
   import Density from '$lib/Density.svelte';
   import Card from '$lib/Card.svelte';
@@ -8,7 +9,7 @@
   import { resource } from '$lib/resource.svelte';
   let compact = $state(false);
   const profile = resource<Profile>(
-    () => page.params.kind + '/' + page.params.id,
+    () => page.params.kind + '/' + page.params.id + page.url.search,
   );
 </script>
 
@@ -37,16 +38,22 @@
         </a>{/each}
     </div>{/if}
   <div class="row mb-4">
-    <h2>{tr('Szenen (')}{p.scenes.length})</h2>
+    <h2>{tr('Szenen (')}{p.count ?? p.scenes.length})</h2>
     <Density bind:compact />
   </div>
   <div class="cards" class:compact>
     {#each p.scenes as item}<Card {item} />{/each}
   </div>
-  <h2 class="mt-10 mb-4">{tr('Foto-Sets (')}{p.sets.length})</h2>
+  <Pager total={p.count ?? p.scenes.length} label={tr('Szenen')} />
+  <h2 class="mt-10 mb-4">{tr('Foto-Sets (')}{p.set_count ?? p.sets.length})</h2>
   <div class="cards" class:compact>
     {#each p.sets as item}<Card {item} />{/each}
   </div>
+  <Pager
+    total={p.set_count ?? p.sets.length}
+    field="set_page"
+    label={tr('Foto-Sets')}
+  />
 {/if}
 
 <style>

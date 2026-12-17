@@ -24,6 +24,7 @@ type Worker struct {
 	db                          *sql.DB
 	root, cache                 string
 	mu                          sync.Mutex
+	control                     sync.Mutex
 	active                      map[int64]*taskInfo
 	paused                      bool
 	holdUntil                   time.Time
@@ -62,19 +63,25 @@ func (w *Worker) Open(id int64, path, ext string) (*os.File, error) {
 	return os.OpenInRoot(w.cache, key+ext)
 }
 
-// A metadata search only needs a stat, without opening each video for playback.
-func (w *Worker) Available(id int64, path string) bool {
+func (w *Worker) Available(id int64, path string) bool { return w.availableKey(id, path) != "" }
+func (w *Worker) availableKey(id int64, path string) string {
 	rel, ok := strings.CutPrefix(path, "/media/")
 	if !ok || filepath.Clean(path) != path || !filepath.IsLocal(rel) {
-		return false
+		return ""
 	}
 	root, err := os.OpenRoot(w.root)
 	if err != nil {
-		return false
+		return ""
 	}
 	defer root.Close()
 	st, err := root.Stat(rel)
-	return err == nil && st.Mode().IsRegular() && w.complete(versionKey(id, path, st))
+	if err == nil && st.Mode().IsRegular() {
+		key := versionKey(id, path, st)
+		if w.complete(key) {
+			return key
+		}
+	}
+	return ""
 }
 func (w *Worker) complete(key string) bool {
 	root, err := os.OpenRoot(w.cache)

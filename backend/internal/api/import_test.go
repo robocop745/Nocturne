@@ -164,6 +164,21 @@ func TestWhisparr(t *testing.T) {
 		t.Fatal("rotation")
 	}
 	token = rotation.Token
+	// Restart with accepted deliveries on disk. A stale delete must not remove
+	// the replacement, while the matching file must be removed.
+	if _, err := pool.Exec(`INSERT INTO scenes(instance_id,whisparr_id,file_id,title,path) VALUES ($1,901,4,'keep','/media/keep.mp4'),($1,902,3,'remove','/media/remove.mp4');
+ INSERT INTO webhook_inbox(instance_id,movie_id,file_id,event) VALUES ($1,901,3,'MovieFileDelete'),($1,902,3,'MovieFileDelete')`, id); err != nil {
+		t.Fatal(err)
+	}
+	worker.Recover(t.Context())
+	wait()
+	var recovered bool
+	if err := pool.QueryRow(`SELECT NOT EXISTS(SELECT FROM webhook_inbox) AND EXISTS(SELECT FROM scenes WHERE instance_id=$1 AND whisparr_id=901) AND NOT EXISTS(SELECT FROM scenes WHERE instance_id=$1 AND whisparr_id=902)`, id).Scan(&recovered); err != nil || !recovered {
+		t.Fatal("webhook recovery", err)
+	}
+	if _, err := pool.Exec("DELETE FROM scenes WHERE instance_id=$1 AND whisparr_id=901", id); err != nil {
+		t.Fatal(err)
+	}
 	call("POST", hook, `{"eventType":"Test"}`, 204)
 	call("PUT", base, body, 200)
 	call("POST", base+"/test", body, 204)
@@ -233,6 +248,31 @@ func TestWhisparr(t *testing.T) {
 	if e := pool.QueryRow("SELECT picture_count FROM scenes WHERE instance_id=$1 AND whisparr_id=88", id).Scan(&photos); e != nil || photos != 2 {
 		t.Fatal(e, photos)
 	}
+	// A broken link must not erase the existing pictures or change their IDs.
+	snapshot := func() string {
+		var ids string
+		if err := pool.QueryRow(`SELECT coalesce(string_agg(p.id::text,',' ORDER BY p.id),'') FROM pictures p JOIN picture_sets ps ON ps.id=p.set_id JOIN scenes s ON s.id=ps.scene_id WHERE s.whisparr_id=88`).Scan(&ids); err != nil {
+			t.Fatal(err)
+		}
+		return ids
+	}
+	beforeOutage := snapshot()
+	if err := os.Rename(root+"/PictURES", root+"/offline"); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "/api/admin/photos", "{}", 202)
+	wait()
+	if worker.PhotoStatus().Failed != 1 || beforeOutage == "" || snapshot() != beforeOutage {
+		t.Fatal("lost pictures during outage")
+	}
+	if err := os.Rename(root+"/offline", root+"/PictURES"); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "/api/admin/photos", "{}", 202)
+	wait()
+	if worker.PhotoStatus().Failed != 0 || snapshot() != beforeOutage {
+		t.Fatal("photo recovery failed")
+	}
 	call("POST", "/api/admin/queue", `{"paused":true}`, 204)
 	defer s.previews.Pause(context.Background(), false)
 	if data := call("GET", "/api/admin/system", "", 200); !strings.Contains(data, `"paused":true`) {
@@ -241,6 +281,11 @@ func TestWhisparr(t *testing.T) {
 	call("POST", "/api/admin/queue", `{"paused":false}`, 204)
 	if e := os.Remove(root + "/Library/pictures"); e != nil {
 		t.Fatal(e)
+	}
+	call("POST", "/api/admin/photos", "{}", 202)
+	wait()
+	if snapshot() != "" {
+		t.Fatal("confirmed removal ignored")
 	}
 	offline.Store(true)
 	call("POST", hook, `{"eventType":"Rename","movie":{"id":88}}`, 202)

@@ -39,6 +39,9 @@ func (s *server) current(r *http.Request) (user, error) {
 func (s *server) registerImport(router chi.Router, vault *crypto.Vault) {
 
 	worker := &whisparr.Worker{Preview: func(id int64) { s.previews.Queue(id, false) }, Changed: s.index.Changed, DB: s.db, Vault: vault, Root: "/media", Cache: imaging.Cache{Dir: "/appdata/cache/images", Budget: s.budget}}
+	if vault != nil {
+		worker.Recover(s.ctx)
+	}
 	s.importRoutes(router, worker)
 	s.photoRoutes(router, worker)
 }
@@ -294,7 +297,7 @@ func (s *server) importRoutes(router chi.Router, worker *whisparr.Worker) {
 			w.WriteHeader(204)
 			return
 		}
-		if !worker.Start(id, event.Movie.ID, event.MovieFile.ID, event.EventType) {
+		if !worker.Accept(r.Context(), id, event.Movie.ID, event.MovieFile.ID, event.EventType) {
 			worker.Report(r.Context(), id, event.Movie.ID, event.EventType, "", "queue")
 			w.Header().Set("Retry-After", "10")
 			w.WriteHeader(503)

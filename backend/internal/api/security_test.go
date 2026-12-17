@@ -142,10 +142,17 @@ func TestSecurity(t *testing.T) {
 	if json.Unmarshal([]byte(call("auth/sessions", nil, 200)), &list) != nil || len(list) != 2 {
 		t.Fatal("sessions")
 	}
+	s.streams = streaming.New(t.Context(), t.TempDir(), t.TempDir(), false, time.Minute, nil)
+	var oldStopped, activeStopped bool
+	defer s.streams.Track(id, fmt.Sprintf("%x:old", digest(current.Value)), true, func() { oldStopped = true })()
+	defer s.streams.Track(id, fmt.Sprintf("%x:active", digest(cookie.Value)), true, func() { activeStopped = true })()
 	for _, a := range list {
 		if !a.Current {
 			call("auth/revoke", obj{"id": a.ID}, 204)
 		}
+	}
+	if !oldStopped || activeStopped {
+		t.Fatal("incorrect session stopped")
 	}
 	active := cookie
 	cookie = current
@@ -185,8 +192,13 @@ func TestSecurity(t *testing.T) {
 	cookie = &http.Cookie{Name: cookieName, Value: userSession}
 	call("admin/users", nil, 403)
 	cookie = active
+	var userStopped bool
+	defer s.streams.Track(uid, fmt.Sprintf("%x:user", digest(userSession)), true, func() { userStopped = true })()
 	account["enabled"] = false
 	call("admin/users", account, 204)
+	if !userStopped || activeStopped {
+		t.Fatal("incorrect owner stopped")
+	}
 	cookie = &http.Cookie{Name: cookieName, Value: userSession}
 	call("auth/me", nil, 401)
 	cookie = active
@@ -201,6 +213,9 @@ func TestSecurity(t *testing.T) {
 	login(fresh, 200)
 	login(fresh, 401)
 	call("auth/revoke", obj{"others": true}, 204)
+	if !activeStopped {
+		t.Fatal("other session still playing")
+	}
 	cookie = active
 	call("auth/me", nil, 401)
 
@@ -221,5 +236,60 @@ func TestSecurity(t *testing.T) {
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("security browser: %v %s", err, out)
 		}
+	}
+}
+
+type revokeOnWrite struct {
+	*httptest.ResponseRecorder
+	revoke func()
+}
+
+func (w *revokeOnWrite) Write(data []byte) (int, error) {
+	n, err := w.ResponseRecorder.Write(data)
+	if w.revoke != nil {
+		w.revoke()
+		w.revoke = nil
+	}
+	return n, err
+}
+
+func TestDirectRevokeDuringResponse(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("requires disposable database")
+	}
+	pool, err := db.Open(config.Config{DSN: dsn, Admin: "admin", Password: rand.Text()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	token := rand.Text()
+	var uid int64
+	if err = pool.QueryRow("INSERT INTO sessions(digest,user_id,expires_at) SELECT $1,id,now()+interval '1 hour' FROM users WHERE role='admin' LIMIT 1 RETURNING user_id", digest(token)).Scan(&uid); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Exec("DELETE FROM sessions WHERE digest=$1", digest(token))
+	s := server{db: pool, streams: streaming.New(t.Context(), t.TempDir(), t.TempDir(), false, time.Minute, nil)}
+	file, err := os.CreateTemp(t.TempDir(), "video")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	const size = 2 << 20
+	if err = file.Truncate(size); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", "/api/media/video/1/source.mp4", nil)
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+	out := &revokeOnWrite{httptest.NewRecorder(), func() {
+		reply := httptest.NewRecorder()
+		s.logout(reply, req)
+		if reply.Code != 204 {
+			t.Fatal("logout failed", reply.Code)
+		}
+	}}
+	s.serveStream(out, req, uid, clientKey(req, ""), "source.mp4", file, true)
+	if n := out.Body.Len(); n == 0 || n >= size {
+		t.Fatal("incorrect number of bytes after revoke", n)
 	}
 }

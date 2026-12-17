@@ -7,6 +7,7 @@ export type Entity = {
   source?: string;
 };
 export type Profile = Entity & {
+  set_count?: number;
   aliases?: string[];
   metadata?: Record<string, string>;
   studios?: Entity[];

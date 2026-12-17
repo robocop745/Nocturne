@@ -132,6 +132,7 @@ func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(403)
 		return
 	}
+	revoked := false
 	if in.ID == 0 {
 		e = tx.QueryRowContext(ctx, "INSERT INTO users(username,password_hash,role,enabled,whitelist_enabled) VALUES($1,$2,$3,$4,$5) RETURNING id", in.Username, hash, in.Role, *in.Enabled, *in.Whitelist).Scan(&in.ID)
 	} else {
@@ -145,6 +146,7 @@ func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 			_, e = tx.ExecContext(ctx, `UPDATE users SET enabled=$2,role=$3,whitelist_enabled=$4,password_hash=coalesce(nullif($5,''),password_hash) WHERE id=$1`, in.ID, *in.Enabled, in.Role, *in.Whitelist, hash)
 		}
 		if e == nil && (role != in.Role || !*in.Enabled || hash != "") {
+			revoked = true
 			_, e = tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id=$1", in.ID)
 		}
 		if e == nil {
@@ -179,7 +181,7 @@ func (s *server) saveUser(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(503)
 		return
 	}
-	if changed > 0 && s.streams != nil {
+	if (revoked || changed > 0) && s.streams != nil {
 		s.streams.StopOwner(in.ID)
 	}
 	log.Printf("audit actor=%d updated_user=%d ip=%s", u.ID, in.ID, s.clientIP(r))

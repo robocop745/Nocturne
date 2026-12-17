@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
@@ -112,6 +113,9 @@ func TestSearchIntegration(t *testing.T) {
 	s.index = search.New(pool, "http://127.0.0.1:1", "")
 	check("", 1)
 	check("page=1", 1)
+	check("missing=trickplay", 1)
+	check("favorite=1", 0)
+	check("unseen=1", 1)
 	// A temporary denial on a photo set must also invalidate cached entities.
 	setID := key("INSERT INTO picture_sets(scene_id,directory) VALUES($1,'Pictures')", sid)
 	exec("INSERT INTO set_tags VALUES($1,$2)", setID, b)
@@ -198,15 +202,49 @@ func TestSearchIntegration(t *testing.T) {
 	call("admin/search/status", "", 403)
 	call("search?tag=1%20OR%202", "", 400)
 	scene := fmt.Sprintf("scenes/%d", sid)
+	// Exercise SQL paging independently of the scenes on the first page.
+	exec(`WITH sets AS (INSERT INTO picture_sets(scene_id,directory) SELECT $1,'album'||n FROM generate_series(1,37)n RETURNING id)
+ INSERT INTO pictures(set_id,path,width,height) SELECT id,'cover',1,1 FROM sets`, sid)
+	var paged struct {
+		Sets     []photoSet
+		Total    int
+		SetCount int `json:"set_count"`
+	}
+	if json.Unmarshal([]byte(call("photos?page=2", "", 200)), &paged) != nil || paged.Total != 37 || len(paged.Sets) != 1 {
+		t.Fatal("photo page", paged.Total, len(paged.Sets))
+	}
+	if json.Unmarshal([]byte(call(fmt.Sprintf("performers/%d?set_page=2", p), "", 200)), &paged) != nil || paged.SetCount != 37 || len(paged.Sets) != 1 {
+		t.Fatal("profile page")
+	}
+	if json.Unmarshal([]byte(call("home", "", 200)), &paged) != nil || len(paged.Sets) != 20 {
+		t.Fatal("home limit")
+	}
+	call("photos?page=-1", "", 400)
+	exec("DELETE FROM picture_sets WHERE scene_id=$1", sid)
 	call(scene+"/interaction", `{"favorite":true,"rating":4}`, 204)
 	call(scene+"/interaction", `{"progress_seconds":30}`, 204)
 	check("favorites_only=true&unseen=1", 1)
 	call(scene+"/interaction", `{"progress_seconds":120,"ended":true}`, 204)
 	check("unwatched_only=1", 0)
+	for range 2 {
+		call(scene+"/interaction", `{"progress_seconds":120,"ended":true,"playback_id":"0123456789abcdef0123456789abcdef"}`, 204)
+	}
+	var watches int
+	if err := pool.QueryRow("SELECT watch_count FROM user_scene_interactions WHERE scene_id=$1 AND user_id=$2", sid, user).Scan(&watches); err != nil || watches != 2 {
+		t.Fatal("completion counted incorrectly", watches, err)
+	}
+	call(scene+"/interaction", `{"progress_seconds":120,"ended":true,"playback_id":"invalid"}`, 400)
+	run, stop := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); idx.Run(run) }()
+	defer func() { stop(); <-done }()
+	// A committed tag must be acknowledged independently of Meilisearch.
+	s.index = search.New(pool, "http://127.0.0.1:1", "")
 	var private entity
 	if json.Unmarshal([]byte(call(scene+"/tags", `{"name":"Private"}`, 201)), &private) != nil {
 		t.Fatal("tag")
 	}
+	s.index = idx
 	check(fmt.Sprintf("tag=%d", private.ID), 1)
 	call("labels", `{"action":"create","name":"Unsafe","shared":true}`, 403)
 	call("labels", fmt.Sprintf(`{"action":"assign","scene":%d,"id":%d}`, hidden, private.ID), 404)

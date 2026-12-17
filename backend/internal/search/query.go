@@ -138,6 +138,10 @@ func Parse(p url.Values, tagFields map[int64]string) (Filters, error) {
 	return f, nil
 }
 
+// ScopedOnly is true when the SQL permission and completeness query has
+// applied every filter and no text ranking or index clause remains.
+func (f Filters) ScopedOnly() bool { return f.Q == "" && len(f.clauses) == 0 }
+
 type Result struct {
 	Hits              []struct{ ID int64 }
 	TotalHits         int

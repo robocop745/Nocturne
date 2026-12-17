@@ -277,6 +277,8 @@ const english = {
   Rolle: 'Role',
   'Passwort zurücksetzen (optional)': 'Reset password (optional)',
   'Mindestens 16 Zeichen': 'At least 16 characters',
+  'User können private Tags für Szenen und Foto-Sets verwalten.': 'Users can manage private tags for scenes and photo sets.',
+  'Admins können zusätzlich gemeinsame Tags, Konten, Zugriffsregeln und die Bibliothek verwalten.': 'Admins can also manage shared tags, accounts, access rules and the library.',
   'Konto aktiv': 'Account enabled',
   'Whitelist erzwingen': 'Enforce whitelist',
   'Eine aktive, leere Whitelist sperrt alle Szenen. Ein gesperrtes Tag hat immer Vorrang.':

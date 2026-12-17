@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base32"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net"
@@ -241,6 +242,9 @@ func (s *server) activate(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(503)
 		return
 	}
+	if s.streams != nil {
+		s.streams.StopOthers(u.ID, clientKey(r, ""))
+	}
 	respond(w, 200, obj{"codes": codes})
 }
 func (s *server) sessions(w http.ResponseWriter, r *http.Request) {
@@ -262,14 +266,26 @@ func (s *server) sessions(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(400)
 			return
 		}
-		res, e := s.db.ExecContext(r.Context(), `DELETE FROM sessions WHERE user_id=$1 AND ((NOT $3 AND session_id=$2) OR ($3 AND digest<>$4))`, u.ID, in.ID, in.Others, digest(c.Value))
+		var removed []byte
+		if in.Others {
+			_, e = s.db.ExecContext(r.Context(), "DELETE FROM sessions WHERE user_id=$1 AND digest<>$2", u.ID, digest(c.Value))
+		} else {
+			e = s.db.QueryRowContext(r.Context(), "DELETE FROM sessions WHERE user_id=$1 AND session_id=$2 RETURNING digest", u.ID, in.ID).Scan(&removed)
+		}
+		if e == sql.ErrNoRows {
+			w.WriteHeader(404)
+			return
+		}
 		if e != nil {
 			w.WriteHeader(503)
 			return
 		}
-		if n, _ := res.RowsAffected(); n == 0 && !in.Others {
-			w.WriteHeader(404)
-			return
+		if s.streams != nil {
+			if in.Others {
+				s.streams.StopOthers(u.ID, clientKey(r, ""))
+			} else {
+				s.streams.StopSession(hex.EncodeToString(removed) + ":")
+			}
 		}
 		w.WriteHeader(204)
 		return

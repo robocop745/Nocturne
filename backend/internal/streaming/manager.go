@@ -18,7 +18,7 @@ import (
 
 type Manager struct {
 	budget      *cache.Budget
-	direct      int
+	responses   map[*response]struct{}
 	mu          sync.Mutex
 	ctx         context.Context
 	root, cache string
@@ -92,13 +92,51 @@ func (m *Manager) Stop(client string) { m.mu.Lock(); defer m.mu.Unlock(); m.stop
 
 var ErrLimit = errors.New("transcode limit reached")
 
-func (m *Manager) StopOwner(owner int64) {
+type response struct {
+	owner  int64
+	client string
+	direct bool
+	stop   func()
+}
+
+// Track open files separately from encoder jobs. Several range requests may
+// be in flight for one tab when a session is revoked.
+func (m *Manager) Track(owner int64, client string, direct bool, stop func()) func() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.responses == nil {
+		m.responses = make(map[*response]struct{})
+	}
+	r := &response{owner, client, direct, stop}
+	m.responses[r] = struct{}{}
+	return func() { m.mu.Lock(); delete(m.responses, r); m.mu.Unlock() }
+}
+func (m *Manager) StopOwner(owner int64) {
+	m.stopMatching(func(uid int64, client string) bool { return uid == owner })
+}
+func (m *Manager) StopSession(prefix string) {
+	m.stopMatching(func(uid int64, client string) bool { return strings.HasPrefix(client, prefix) })
+}
+func (m *Manager) StopOthers(owner int64, keep string) {
+	m.stopMatching(func(uid int64, client string) bool { return uid == owner && !strings.HasPrefix(client, keep) })
+}
+func (m *Manager) stopMatching(matches func(int64, string) bool) {
+	m.mu.Lock()
+	var stop []func()
+	for r := range m.responses {
+		if matches(r.owner, r.client) {
+			delete(m.responses, r)
+			stop = append(stop, r.stop)
+		}
+	}
 	for client, j := range m.jobs {
-		if j.owner == owner {
+		if matches(j.owner, client) {
 			m.stop(client)
 		}
+	}
+	m.mu.Unlock()
+	for _, fn := range stop {
+		fn()
 	}
 }
 func (m *Manager) Start(client string, s Source, q string, offset float64) (string, error) {
@@ -314,12 +352,6 @@ func (m *Manager) readyDir(ctx context.Context, client, id string, scene int64) 
 }
 
 func (m *Manager) GPU() bool { return m.gpu }
-func (m *Manager) Direct() func() {
-	m.mu.Lock()
-	m.direct++
-	m.mu.Unlock()
-	return func() { m.mu.Lock(); m.direct--; m.mu.Unlock() }
-}
 
 type Activity struct {
 	Mode    string `json:"mode"`
@@ -331,7 +363,10 @@ func (m *Manager) Status() []Activity {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := []Activity{}
-	for range m.direct {
+	for r := range m.responses {
+		if !r.direct {
+			continue
+		}
 		out = append(out, Activity{Mode: "direct", Quality: "original"})
 	}
 	for _, j := range m.jobs {

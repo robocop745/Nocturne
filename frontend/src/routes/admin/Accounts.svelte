@@ -115,6 +115,12 @@
         </select>
       </label>
     </div>
+    <p class="muted text-sm">
+      {tr('User können private Tags für Szenen und Foto-Sets verwalten.')}
+      {tr(
+        'Admins können zusätzlich gemeinsame Tags, Konten, Zugriffsregeln und die Bibliothek verwalten.',
+      )}
+    </p>
     <label>
       {account.id
         ? tr('Passwort zurücksetzen (optional)')

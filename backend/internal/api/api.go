@@ -248,6 +248,9 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(503)
 			return
 		}
+		if s.streams != nil {
+			s.streams.StopSession(clientKey(r, ""))
+		}
 	}
 	s.cookie(w, "", -1)
 	w.WriteHeader(204)

@@ -64,19 +64,56 @@
   let finished = false,
     hasPlayed = false;
   let pending = Promise.resolve();
+  // Playback can end before the server acknowledges it. Reuse the same
+  // random completion ID even when only the response was lost (also on HTTP LANs).
+  let unconfirmed = '';
+  let savingEnd = false;
   function save(ended = false) {
-    if (!hasPlayed || finished || !Number.isFinite(current)) return;
-    finished = ended;
-    const body = { progress_seconds: ended ? duration : current, ended };
+    if (!hasPlayed || !Number.isFinite(current)) return;
+    if (finished && (!unconfirmed || savingEnd)) return;
+    if (ended && !finished) {
+      finished = true;
+      unconfirmed = Array.from(
+        crypto.getRandomValues(new Uint8Array(16)),
+        (value) => value.toString(16).padStart(2, '0'),
+      ).join('');
+    }
+    const key = finished ? unconfirmed : '';
+    if (key) savingEnd = true;
+    const body = {
+      progress_seconds: key ? duration : current,
+      ended: !!key,
+      playback_id: key || undefined,
+    };
     const path = 'scenes/' + scene.id + '/interaction';
-    pending = pending
-      .then(() => post(path, body, true))
-      .then(() => {
-        saveError = '';
-      })
-      .catch(() => {
+    pending = pending.then(async () => {
+      try {
+        for (let attempt = 0; ; attempt++) {
+          try {
+            await post(path, body, true);
+            saveError = '';
+            if (key && unconfirmed === key) unconfirmed = '';
+            return;
+          } catch (error) {
+            if (
+              !key ||
+              attempt >= 3 ||
+              (error instanceof ApiError &&
+                error.status < 500 &&
+                error.status !== 429)
+            )
+              throw error;
+            await new Promise((resolve) =>
+              setTimeout(resolve, 300 * 2 ** attempt),
+            );
+          }
+        }
+      } catch {
         saveError = tr('Fortschritt konnte nicht gespeichert werden.');
-      });
+      } finally {
+        if (key && (!unconfirmed || unconfirmed === key)) savingEnd = false;
+      }
+    });
   }
   let lastVolume = 1;
   let silent = $derived(muted || volume === 0);

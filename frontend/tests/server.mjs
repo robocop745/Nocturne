@@ -89,7 +89,7 @@ const routes = {
   'auth/sessions': [],
   'auth/login': user,
   home: { resume: [scene], recent: [scene], favorites: [], sets: [set] },
-  photos: [set],
+  photos: { sets: [set], total: 1 },
   performers: [performer],
   studios: [studio],
   'performers/1': { ...performer, ...profile },

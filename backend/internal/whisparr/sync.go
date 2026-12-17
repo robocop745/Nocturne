@@ -36,20 +36,23 @@ type Status struct {
 	Error     string     `json:"error,omitempty"`
 }
 type job struct {
+	delivery           int64
+	attempts           int
 	instance, id, file int64
 	event              string
 }
 type Worker struct {
-	photos  PhotoStatus
-	Preview func(int64)
-	Changed func()
-	queue   []job
-	DB      *sql.DB
-	Vault   *crypto.Vault
-	Cache   imaging.Cache
-	Root    string
-	mu      sync.Mutex
-	state   Status
+	photos     PhotoStatus
+	Preview    func(int64)
+	Changed    func()
+	queue      []job
+	recovering bool
+	DB         *sql.DB
+	Vault      *crypto.Vault
+	Cache      imaging.Cache
+	Root       string
+	mu         sync.Mutex
+	state      Status
 }
 
 func (w *Worker) Instance(ctx context.Context, id int64) (Instance, error) {
@@ -70,9 +73,12 @@ func (w *Worker) Status() Status { w.mu.Lock(); defer w.mu.Unlock(); return w.st
 func (w *Worker) Start(instance, id, file int64, event string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	task := job{instance, id, file, event}
+	return w.schedule(job{instance: instance, id: id, file: file, event: event})
+}
+func (w *Worker) schedule(task job) bool {
+	id := task.id
 	if w.state.Running {
-		if id == 0 || len(w.queue) >= 256 {
+		if id == 0 || (task.delivery == 0 && len(w.queue) >= 256) {
 			return false
 		}
 		w.queue = append(w.queue, task)
@@ -120,12 +126,20 @@ func (w *Worker) drain(task job) {
 		} else if task.instance != 0 {
 			err = w.run(ctx, task.instance, task.id, task.file, task.event)
 		}
+		if task.delivery != 0 && w.acknowledge(&task, err) {
+			cancel()
+			continue
+		}
 		if err != nil {
 			event := task.event
 			if event == "" {
 				event = "Sync"
 			}
-			reason := "upstream"
+			reason, path := "upstream", ""
+			var failure scanner.Failure
+			if errors.As(err, &failure) {
+				reason, path = failure.Reason, failure.Path
+			}
 			var status responseError
 			if errors.As(err, &status) {
 				reason = fmt.Sprintf("http_%d", status)
@@ -134,7 +148,7 @@ func (w *Worker) drain(task job) {
 				reason = "timeout"
 			}
 			reportCtx, finish := context.WithTimeout(context.Background(), 5*time.Second)
-			w.Report(reportCtx, task.instance, task.id, event, "", reason)
+			w.Report(reportCtx, task.instance, task.id, event, path, reason)
 			finish()
 		} else if task.instance != 0 && (task.id == 0 || task.event == "MovieFileDelete") {
 			w.resolve(ctx, task.instance, task.id)
@@ -269,6 +283,9 @@ func (w *Worker) run(ctx context.Context, instance, id, file int64, event string
 			label := event
 			if label == "" {
 				label = "Sync"
+			}
+			if id != 0 {
+				return err
 			}
 			w.Report(ctx, instance, m.ID, label, reason.Path, reason.Reason)
 		}
@@ -485,11 +502,22 @@ func savePhotos(exec func(string, ...any), key func(string, ...any) int64, sid, 
 	for _, p := range info.Pictures {
 		dirs[p.Directory] = append(dirs[p.Directory], strings.TrimPrefix(p.Path, p.Directory+"/"))
 	}
+	// Do not infer a rename or removal from an incomplete snapshot.
+	protected := []string{}
+	for _, issue := range info.Issues {
+		if issue.Reason != "ambiguous" {
+			protected = append(protected, issue.Path)
+		}
+	}
+	protected = append(protected, info.Unreadable...)
+	keep, _ := json.Marshal(protected)
 	if len(dirs) == 1 {
 		for dir, names := range dirs {
 			exec(`UPDATE picture_sets ps SET directory=$2 WHERE scene_id=$1 AND NOT manual AND directory<>$2
+ AND NOT EXISTS (SELECT FROM jsonb_array_elements_text($4::jsonb) AS keep(path)
+ WHERE ps.directory=keep.path OR starts_with(keep.path,ps.directory||'/'))
  AND (SELECT count(*) FROM picture_sets WHERE scene_id=$1 AND NOT manual)=1
- AND (SELECT array_agg(substr(path,length(ps.directory)+2) ORDER BY ordinal,id) FROM pictures WHERE set_id=ps.id)=$3::text[]`, sid, dir, names)
+ AND (SELECT array_agg(substr(path,length(ps.directory)+2) ORDER BY ordinal,id) FROM pictures WHERE set_id=ps.id)=$3::text[]`, sid, dir, names, string(keep))
 		}
 	}
 	sets := map[string]int64{}
@@ -506,7 +534,7 @@ func savePhotos(exec func(string, ...any), key func(string, ...any) int64, sid, 
 		paths = append(paths, p.Path)
 	}
 	list, _ := json.Marshal(paths)
-	exec("DELETE FROM pictures p USING picture_sets s WHERE s.scene_id=$1 AND s.id=p.set_id AND NOT s.manual AND p.path NOT IN (SELECT jsonb_array_elements_text($2::jsonb))", sid, string(list))
+	exec("DELETE FROM pictures p USING picture_sets s WHERE s.scene_id=$1 AND s.id=p.set_id AND NOT s.manual AND p.path NOT IN (SELECT jsonb_array_elements_text($2::jsonb)) AND NOT EXISTS (SELECT FROM jsonb_array_elements_text($3::jsonb) AS keep(path) WHERE p.path=keep.path OR starts_with(p.path,keep.path||'/'))", sid, string(list), string(keep))
 	exec("DELETE FROM picture_sets s WHERE scene_id=$1 AND NOT manual AND NOT EXISTS(SELECT FROM set_tags WHERE set_id=s.id) AND NOT EXISTS(SELECT FROM pictures WHERE set_id=s.id)", sid)
 	exec(`UPDATE scenes SET (picture_count,has_pictures)=(SELECT count(*),count(*)>0 FROM pictures p JOIN picture_sets ps ON ps.id=p.set_id WHERE ps.scene_id=$1) WHERE id=$1`, sid)
 	// Replace previous import diagnostics atomically with the new snapshot.

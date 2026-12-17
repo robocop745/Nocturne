@@ -12,6 +12,25 @@ Als Größenordnung dient die gemeldete Unraid-Installation mit 10.657 Szenen, 4
 | P2 | Performance | 4. Trickplay-Status abfragen · 5. Index im Hintergrund aktualisieren · 6. Ergebnismengen begrenzen |
 | P3 | Sitzungen und Wiedergabe | 7. Laufende Streams bei Widerruf beenden · 8. Wiedergabeende zuverlässig speichern |
 
+## Umsetzung nach dem Review
+
+Die folgenden Änderungen beheben die acht Befunde. Die darunter verlinkten Codezeilen und die ursprünglichen Testergebnisse beziehen sich weiterhin auf `0b16d02`.
+
+| Nr. | Änderung | Nachweis im Repository |
+| --- | --- | --- |
+| 1 | PostgreSQL speichert Webhooks vor der Bestätigung und liefert offene Ereignisse nach einem Neustart erneut aus. | [Inbox](backend/internal/whisparr/inbox.go) und [Wiederanlauf mit ersetzter Datei](backend/internal/api/import_test.go) |
+| 2 | Der Abgleich erhält Bilddatensätze bei unerreichbaren Pfaden. | [Ausfall, Wiederherstellung und Entfernung eines Symlinks](backend/internal/api/import_test.go) |
+| 3 | Trickplay erneuert aktive Reservierungen, wiederholt fehlgeschlagene Abschlüsse und gibt verwaiste Aufträge frei. | [Fehlerinjektion in PostgreSQL](backend/internal/api/queue_test.go) |
+| 4 | Der Filter liest den Vorschauzustand aus SQL. Ein Hintergrundprozess prüft den Cache. | [Cache-Abgleich](backend/internal/trickplay/availability.go) und [SQL-Filter](backend/internal/api/catalog.go) |
+| 5 | Die Suche aktualisiert geänderte Dokumente im Hintergrund. Das Speichern eines Tags ist unabhängig von Meilisearch. | [Änderungsprotokoll](backend/migrations/013_search_changes.up.sql) und [Suchtests](backend/internal/api/search_test.go) |
+| 6 | Home liefert bis zu 20 Foto-Sets. Profile und Fotoübersicht laden jeweils 36 Elemente pro Seite. | [SQL-Seiten](backend/internal/api/photos.go) und [Browser-Tests](frontend/tests/app.spec.js) |
+| 7 | Der Widerruf stoppt aktive Videodatenströme und HLS-Aufträge der betroffenen Sitzungen. | [Sitzungs- und Kontotests](backend/internal/api/security_test.go) |
+| 8 | Der Player wiederholt den Abschluss mit derselben Kennung. Der Server zählt jede Kennung einmal. | [Player](frontend/src/lib/Player.svelte) und [Transaktion](backend/internal/api/interactions.go) |
+
+Die neuen Browser-Tests prüfen außerdem die sichtbaren Checkboxen der Kontoverwaltung, ihre Tastaturbedienung und die übermittelten Werte. Hinweise zum Update stehen in der [README](README.md).
+
+**Prüfung nach der Umsetzung.** 39 Go-Tests mit Race Detector und 40 Playwright-Tests bestanden. Auch `go vet`, Backend-Build, Svelte-Typprüfung und Frontend-Build waren erfolgreich. Der Integrationslauf mit separaten PostgreSQL-17- und Meilisearch-Instanzen umfasste Player und Kontoverwaltung mit Chromium gegen das Go-Backend. Der Wiederanlauf wurde mit gespeicherten Aufträgen simuliert, der Ausfall beim Trickplay-Abschluss mit einer absichtlich fehlgeschlagenen Transaktion. Der Test für Direct Play widerruft die Sitzung während der Übertragung. Die produktive Unraid-Installation und die NVIDIA-Hardware waren nicht Teil des Tests.
+
 ## P1 – Datenintegrität und Wiederanlauf
 
 ### 1. Bestätigte Whisparr-Ereignisse können bei einem Neustart verloren gehen

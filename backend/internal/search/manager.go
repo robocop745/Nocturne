@@ -50,6 +50,12 @@ func (m *Manager) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 		case <-m.wake:
+			// Coalesce bursts of edits without delaying the initial rebuild.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
 		}
 	}
 }
@@ -138,13 +144,30 @@ func (m *Manager) sync(ctx context.Context, force bool, progress func(string, in
 	if !force && m.Ready(v) {
 		return m.syncPhotos(ctx)
 	}
-	// Do not let a canceled autocomplete request interrupt an accepted indexing task.
-	if !force && m.version.Load() != 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
-		defer cancel()
-	}
 	full := force || m.version.Load() == 0
+	changes := map[string][]int64{}
+	var revisions []int64
+	dirty, err := m.db.QueryContext(ctx, "SELECT kind,doc_id,revision FROM search_changes")
+	if err != nil {
+		return err
+	}
+	for dirty.Next() {
+		var name string
+		var id, rev int64
+		if e = dirty.Scan(&name, &id, &rev); e != nil {
+			dirty.Close()
+			return e
+		}
+		if name == "all" {
+			full = true
+		}
+		changes[name] = append(changes[name], id)
+		revisions = append(revisions, rev)
+	}
+	dirty.Close()
+	if e = dirty.Err(); e != nil {
+		return e
+	}
 	// An interrupted write has an unknown outcome. Rebuild on retry.
 	m.version.Store(0)
 	next := map[string]map[int64][32]byte{}
@@ -168,13 +191,24 @@ func (m *Manager) sync(ctx context.Context, force bool, progress func(string, in
 		if name == "performers" {
 			sqlText = "SELECT id,json_build_object('id',id,'name',name,'aliases',aliases) FROM performers"
 		}
-		rows, e := m.db.QueryContext(ctx, sqlText)
+		var args []any
+		if !full {
+			next[name] = m.hashes[name]
+			if len(changes[name]) == 0 {
+				continue
+			}
+			sqlText += " WHERE id=ANY($1::bigint[])"
+			args = append(args, changes[name])
+		}
+		rows, e := m.db.QueryContext(ctx, sqlText, args...)
 		if e != nil {
 			return e
 		}
 		defer rows.Close()
 		seen := map[int64][32]byte{}
-		next[name] = seen
+		if full {
+			next[name] = seen
+		}
 		batch := []json.RawMessage{}
 		flush := func() error {
 			if len(batch) == 0 {
@@ -217,9 +251,12 @@ func (m *Manager) sync(ctx context.Context, force bool, progress func(string, in
 		}
 		var deleted []int64
 		if !full {
-			for id := range m.hashes[name] {
+			for _, id := range changes[name] {
 				if _, ok := seen[id]; !ok {
 					deleted = append(deleted, id)
+					delete(next[name], id)
+				} else {
+					next[name][id] = seen[id]
 				}
 			}
 		}
@@ -232,6 +269,11 @@ func (m *Manager) sync(ctx context.Context, force bool, progress func(string, in
 	if full {
 		progress("swap", 0)
 		if e = m.task(ctx, "POST", "/swap-indexes", swaps); e != nil {
+			return e
+		}
+	}
+	if len(revisions) > 0 {
+		if _, e = m.db.ExecContext(ctx, "DELETE FROM search_changes WHERE revision=ANY($1::bigint[])", revisions); e != nil {
 			return e
 		}
 	}
@@ -251,4 +293,28 @@ func (m *Manager) Counts(ctx context.Context) (map[string]int64, error) {
 		return nil, err
 	}
 	return map[string]int64{"scenes": stats.Indexes["scenes"].NumberOfDocuments, "performers": stats.Indexes["performers"].NumberOfDocuments}, nil
+}
+
+// Wait only for an already scheduled writer. A search never runs indexing
+// work or uses stale facets when the visibility rules have changed.
+func (m *Manager) Await(ctx context.Context, revision int64) error {
+	if m.Ready(revision) {
+		return nil
+	}
+	m.Changed()
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for !m.Ready(revision) {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
+		if m.version.Load() > revision {
+			return nil
+		}
+	}
+	return nil
 }

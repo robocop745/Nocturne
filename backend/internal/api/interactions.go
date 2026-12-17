@@ -5,10 +5,13 @@ import (
 	"github.com/go-chi/chi/v5"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 )
+
+var playbackID = regexp.MustCompile("^[0-9a-f]{32}$")
 
 func (s *server) writeRoutes(router chi.Router) {
 	reindex := func(w http.ResponseWriter, r *http.Request) {
@@ -81,18 +84,15 @@ func (s *server) writeRoutes(router chi.Router) {
 					return
 				}
 				s.index.Changed()
-				if e = s.index.Sync(ctx, false); e != nil {
-					w.WriteHeader(503)
-					return
-				}
 				respond(w, 201, obj{"id": tag, "name": name, "source": "custom"})
 				return
 			}
 			var in struct {
-				Favorite *bool
-				Rating   json.RawMessage
-				Progress *float64 `json:"progress_seconds"`
-				Ended    bool
+				Favorite   *bool
+				Rating     json.RawMessage
+				Progress   *float64 `json:"progress_seconds"`
+				Ended      bool
+				PlaybackID string `json:"playback_id"`
 			}
 			if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF || (in.Favorite == nil && in.Rating == nil && in.Progress == nil) || (in.Ended && in.Progress == nil) {
 				w.WriteHeader(400)
@@ -112,6 +112,23 @@ func (s *server) writeRoutes(router chi.Router) {
 					*in.Progress = 0
 				} else if duration > 0 {
 					*in.Progress = min(*in.Progress, duration)
+				}
+			}
+			// Legacy clients omit the key. New clients reuse one ID for all
+			// retries, including a lost response after a successful commit.
+			if in.PlaybackID != "" {
+				if !in.Ended || !playbackID.MatchString(in.PlaybackID) || in.Favorite != nil || in.Rating != nil {
+					w.WriteHeader(400)
+					return
+				}
+				res, err := tx.ExecContext(ctx, "INSERT INTO playback_completions(user_id,scene_id,playback_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", u.ID, id, in.PlaybackID)
+				if err != nil {
+					w.WriteHeader(503)
+					return
+				}
+				if n, _ := res.RowsAffected(); n == 0 {
+					w.WriteHeader(204)
+					return
 				}
 			}
 			_, e = tx.ExecContext(ctx, `INSERT INTO user_scene_interactions AS i(user_id,scene_id,favorite,rating,progress_seconds,watch_count)
