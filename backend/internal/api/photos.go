@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"mime"
 	"net/http"
+	"nocturne/internal/imaging"
 	"nocturne/internal/scanner"
 	"nocturne/internal/whisparr"
 	"os"
@@ -35,6 +36,7 @@ type photo struct {
 	Width        int    `json:"width"`
 	Height       int    `json:"height"`
 	Thumbnail    string `json:"thumbnail"`
+	View         string `json:"view"`
 	Original     string `json:"original"`
 }
 
@@ -88,6 +90,7 @@ func (s *server) sets(r *http.Request, k signingKey, uid, id int64) ([]photoSet,
 				}
 			}
 			p.Thumbnail = k.url(r, "thumb", p.ID)
+			p.View = k.url(r, "view", p.ID)
 			p.Original = k.url(r, "original", p.ID)
 			last := &sets[len(sets)-1]
 			last.Pictures = append(last.Pictures, p)
@@ -195,9 +198,9 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 		kind := chi.URLParam(r, "kind")
 		var query string
 		switch kind {
-		case "original", "thumb":
+		case "original", "view", "thumb":
 			col := "thumbnail_webp_path"
-			if kind == "original" {
+			if kind == "original" || kind == "view" {
 				root = worker.Root
 				col = "path"
 			}
@@ -218,10 +221,12 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 			return
 		}
 		var f *os.File
-		if kind == "original" {
+		if kind == "original" || kind == "view" {
 			f, e = scanner.OpenImage(root, file)
 			if e == nil {
-				w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": filepath.Base(file)}))
+				defer f.Close()
+				servePhoto(w, r, worker.Cache, f, file, kind == "view")
+				return
 			}
 		} else {
 			if !imageKey.MatchString(file) {
@@ -243,6 +248,42 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 		http.ServeContent(w, r, file, time.Time{}, f)
 	})
 }
+
+// The caller authenticates the signed route and opens the original under the media root.
+func servePhoto(w http.ResponseWriter, r *http.Request, images imaging.Cache, f *os.File, path string, view bool) {
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	name := filepath.Base(path)
+	disposition := "inline"
+	if imaging.IsTIFF(f) {
+		if view {
+			st, err := f.Stat()
+			if err != nil {
+				w.WriteHeader(404)
+				return
+			}
+			key, err := images.TIFFView(r.Context(), f, scanner.Fingerprint(path, st))
+			if err != nil {
+				w.WriteHeader(503)
+				return
+			}
+			webp, err := os.OpenInRoot(images.Dir, key)
+			if err != nil {
+				w.WriteHeader(404)
+				return
+			}
+			defer webp.Close()
+			w.Header().Set("Content-Type", "image/webp")
+			http.ServeContent(w, r, key, time.Time{}, webp)
+			return
+		}
+		w.Header().Set("Content-Type", "image/tiff")
+		disposition = "attachment"
+		name = strings.TrimSuffix(name, filepath.Ext(name)) + ".tiff"
+	}
+	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": name}))
+	http.ServeContent(w, r, name, time.Time{}, f)
+}
+
 func (k signingKey) valid(r *http.Request) bool {
 	q := r.URL.Query()
 	expires := q.Get("expires")

@@ -519,6 +519,7 @@ test('nested photo filters keep lightbox navigation and downloads in the selecte
       id: i + 1,
       relative_path,
       original: '/api/media/test.webp?signature=test&id=' + (i + 1),
+      view: '/api/media/test.webp?signature=test&view=' + (i + 1),
     }));
     scene.picture_count = set.count = paths.length;
     await route.fulfill({ json: scene });
@@ -533,6 +534,7 @@ test('nested photo filters keep lightbox navigation and downloads in the selecte
   await grid.first().click();
   const download = page.getByLabel('Herunterladen');
   await expect(download).toHaveAttribute('href', /id=2$/);
+  await expect(page.locator('dialog[open] img')).toHaveAttribute('src', /view=2$/);
   await page.keyboard.press('ArrowRight');
   await expect(download).toHaveAttribute('href', /id=3$/);
   await page.keyboard.press('Escape');

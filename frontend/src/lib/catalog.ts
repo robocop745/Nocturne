@@ -23,6 +23,7 @@ export type Photo = {
   height: number;
   thumbnail: string;
   original: string;
+  view?: string;
 };
 export type PhotoSet = {
   id: number;

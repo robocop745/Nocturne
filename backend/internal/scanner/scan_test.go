@@ -123,7 +123,7 @@ func TestReuseUnchangedVideo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cached := Info{Fingerprint: fingerprint("/media/a.mp4", st), Duration: 8, Video: "h264"}
+	cached := Info{Fingerprint: Fingerprint("/media/a.mp4", st), Duration: 8, Video: "h264"}
 	got, e := ScanCached(t.Context(), base, "/media/a.mp4", imaging.Cache{}, cached)
 	if e != nil || got.Duration != 8 {
 		t.Fatal(got, e)

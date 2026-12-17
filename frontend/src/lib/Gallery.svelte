@@ -85,8 +85,8 @@
     if (!active) return;
     for (const step of [-1, 1]) {
       const next = new Image();
-      next.src =
-        photos[(index + step + photos.length) % photos.length].original;
+      const adjacent = photos[(index + step + photos.length) % photos.length];
+      next.src = adjacent.view ?? adjacent.original;
     }
     if (interval && zoom === 1) {
       const timer = setTimeout(() => move(1), interval * 1000);
@@ -142,7 +142,7 @@
       aria-label={tr('Bild')}
     >
       {#key photo.id}<img
-          src={photo.original}
+          src={photo.view ?? photo.original}
           alt="{tr('Bild')} {index + 1}"
           style:transform={'translate(' +
             x +

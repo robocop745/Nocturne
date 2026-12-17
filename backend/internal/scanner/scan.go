@@ -65,7 +65,7 @@ func probe(ctx context.Context, f *os.File) (Info, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	var m Info
-	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm,avi,mpeg,mpegts,flv,asf,ogg,jpeg_pipe,png_pipe,webp_pipe,image2", "-show_streams", "-show_format", "-of", "json", "/proc/self/fd/3")
+	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm,avi,mpeg,mpegts,flv,asf,ogg,jpeg_pipe,png_pipe,webp_pipe,tiff_pipe,image2", "-show_streams", "-show_format", "-of", "json", "/proc/self/fd/3")
 	cmd.ExtraFiles = []*os.File{f}
 	data, e := cmd.Output()
 	if e != nil {
@@ -177,7 +177,7 @@ func ScanCached(ctx context.Context, base, path string, cache imaging.Cache, pre
 	if e != nil || !st.Mode().IsRegular() {
 		return Info{}, Failure{path, "read"}
 	}
-	key := fingerprint(path, st)
+	key := Fingerprint(path, st)
 	m := previous
 	m.Pictures = nil
 	m.Issues = nil
@@ -321,7 +321,7 @@ func scanFolder(ctx context.Context, root *os.Root, sidecar, folder string, cach
 			m.Issues = append(m.Issues, Failure{path, "read"})
 			continue
 		}
-		key := fingerprint(path, st)
+		key := Fingerprint(path, st)
 		if old, ok := m.Previous[path]; ok && old.Fingerprint == key && cachedThumbnail(cache.Dir, old.Thumbnail) {
 			file.Close()
 			old.Directory = "/media/" + sidecar
@@ -357,7 +357,7 @@ func scanFolder(ctx context.Context, root *os.Root, sidecar, folder string, cach
 
 func IsImage(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
-	case ".jpeg", ".jpg", ".png", ".webp", ".avif":
+	case ".jpeg", ".jpg", ".png", ".webp", ".avif", ".tif", ".tiff":
 		return true
 	}
 	return false
@@ -447,7 +447,7 @@ func Inspect(ctx context.Context, base string, paths []string, cache imaging.Cac
 	return result, video, nil
 }
 
-func fingerprint(path string, st os.FileInfo) string {
+func Fingerprint(path string, st os.FileInfo) string {
 	fingerprint := fmt.Sprintf("%s:%d:%d", path, st.Size(), st.ModTime().UnixNano())
 	if stat, ok := st.Sys().(*syscall.Stat_t); ok {
 		fingerprint += fmt.Sprintf(":%d:%d", stat.Dev, stat.Ino)

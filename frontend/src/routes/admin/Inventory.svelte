@@ -15,7 +15,7 @@
     () => 'admin/inventory?q=' + encodeURIComponent(filter),
     250,
   );
-  const image = (p: string) => /\.(jpe?g|png|webp|avif)$/i.test(p);
+  const image = (p: string) => /\.(jpe?g|png|webp|avif|tiff?)$/i.test(p);
   const video = $derived(paths.find((p) => !image(p)));
   $effect(() => {
     if (!inventory.data?.running) return;
