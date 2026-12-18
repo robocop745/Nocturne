@@ -65,6 +65,13 @@ func (w *Worker) Open(id int64, path, ext string) (*os.File, error) {
 
 func (w *Worker) Available(id int64, path string) bool { return w.availableKey(id, path) != "" }
 func (w *Worker) availableKey(id int64, path string) string {
+	key := w.sourceKey(id, path)
+	if key != "" && w.complete(key) {
+		return key
+	}
+	return ""
+}
+func (w *Worker) sourceKey(id int64, path string) string {
 	rel, ok := strings.CutPrefix(path, "/media/")
 	if !ok || filepath.Clean(path) != path || !filepath.IsLocal(rel) {
 		return ""
@@ -76,10 +83,7 @@ func (w *Worker) availableKey(id int64, path string) string {
 	defer root.Close()
 	st, err := root.Stat(rel)
 	if err == nil && st.Mode().IsRegular() {
-		key := versionKey(id, path, st)
-		if w.complete(key) {
-			return key
-		}
+		return versionKey(id, path, st)
 	}
 	return ""
 }

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"github.com/go-chi/chi/v5"
 	"io"
@@ -147,6 +148,11 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 				return
 			}
 		}
+		if mode != "direct" && !s.streamVisible(r.Context(), src.Owner, src.ID) {
+			s.streams.Stop(client)
+			w.WriteHeader(404)
+			return
+		}
 		if s.previews != nil {
 			s.previews.Playback()
 			s.previews.Prefer(src.ID)
@@ -193,7 +199,7 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 			http.NewResponseController(w).SetWriteDeadline(time.Time{})
 			s.previews.Playback()
 			w.Header().Set("Content-Type", "video/mp4")
-			s.serveStream(w, r, src.Owner, clientKey(r, ""), name, f, true)
+			s.serveStream(w, r, src.Owner, src.ID, clientKey(r, ""), name, f, true)
 		case "preview.vtt", "sheet.webp":
 			ext := ".vtt"
 			if name == "sheet.webp" {
@@ -251,7 +257,7 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 		if name != "index.m3u8" {
 			s.previews.Playback()
 			w.Header().Set("Content-Type", "video/mp4")
-			s.serveStream(w, r, src.Owner, client, name, f, false)
+			s.serveStream(w, r, src.Owner, src.ID, client, name, f, false)
 			return
 		}
 		data, e := io.ReadAll(f)
@@ -279,11 +285,30 @@ func (s *server) videoRoutes(router chi.Router, k signingKey, root string) {
 
 // Hide sendfile so closing the file also interrupts long range responses
 // between bounded reads. Recheck after registration to close the revoke race.
-func (s *server) serveStream(w http.ResponseWriter, r *http.Request, owner int64, client, name string, f *os.File, direct bool) {
-	defer s.streams.Track(owner, client, direct, func() { _ = f.Close() })()
+func (s *server) serveStream(w http.ResponseWriter, r *http.Request, owner, scene int64, client, name string, f *os.File, direct bool) {
+	defer s.streams.Track(owner, scene, client, direct, func() { _ = f.Close() })()
 	if _, err := s.current(r); err != nil {
 		w.WriteHeader(401)
 		return
 	}
+	if !s.streamVisible(r.Context(), owner, scene) {
+		w.WriteHeader(404)
+		return
+	}
 	http.ServeContent(w, r, name, time.Time{}, struct{ io.ReadSeeker }{f})
+}
+
+func (s *server) streamVisible(ctx context.Context, owner, scene int64) bool {
+	var visible bool
+	return s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM scenes WHERE id=$2 AND NOT photo_only AND visible_scene($1,id))`, owner, scene).Scan(&visible) == nil && visible
+}
+
+// Committed rule changes must take effect even if the editing client disconnects.
+func (s *server) recheckStreams(owner, scene int64) {
+	if s.streams == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	s.streams.Recheck(owner, scene, func(uid, sid int64) bool { return s.streamVisible(ctx, uid, sid) })
 }

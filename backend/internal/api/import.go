@@ -38,7 +38,7 @@ func (s *server) current(r *http.Request) (user, error) {
 }
 func (s *server) registerImport(router chi.Router, vault *crypto.Vault) {
 
-	worker := &whisparr.Worker{Preview: func(id int64) { s.previews.Queue(id, false) }, Changed: s.index.Changed, DB: s.db, Vault: vault, Root: "/media", Cache: imaging.Cache{Dir: "/appdata/cache/images", Budget: s.budget}}
+	worker := &whisparr.Worker{Preview: func(id int64) { s.previews.Queue(id, false) }, Changed: s.index.Changed, Recheck: func(scene int64) { s.recheckStreams(0, scene) }, DB: s.db, Vault: vault, Root: "/media", Cache: imaging.Cache{Dir: "/appdata/cache/images", Budget: s.budget}}
 	if vault != nil {
 		worker.Recover(s.ctx)
 	}
@@ -121,6 +121,7 @@ func (s *server) importRoutes(router chi.Router, worker *whisparr.Worker) {
 					w.WriteHeader(404)
 					return
 				}
+				s.recheckStreams(0, 0)
 				w.WriteHeader(204)
 				return
 			}
@@ -287,7 +288,7 @@ func (s *server) importRoutes(router chi.Router, worker *whisparr.Worker) {
 			w.WriteHeader(400)
 			return
 		}
-		if event.Movie.ID <= 0 {
+		if event.Movie.ID <= 0 || event.MovieFile.ID < 0 {
 			worker.Report(r.Context(), id, 0, "Webhook", "", "payload")
 			w.WriteHeader(400)
 			return

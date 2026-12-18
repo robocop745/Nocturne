@@ -133,8 +133,8 @@ func (w *Worker) replacePhotos(ctx context.Context, id, instance, movie int64, p
 
 // Cache misses (including an unavailable cache lookup) fall back to probing the image.
 func (w *Worker) previousPictures(ctx context.Context, id int64) map[string]scanner.Picture {
-	rows, e := w.DB.QueryContext(ctx, `SELECT p.path,p.fingerprint,p.width,p.height,p.thumbnail_webp_path
- FROM picture_sets ps JOIN pictures p ON ps.id=p.set_id WHERE ps.scene_id=$1 AND NOT ps.manual AND p.fingerprint IS NOT NULL`, id)
+	rows, e := w.DB.QueryContext(ctx, `SELECT p.path,coalesce(p.fingerprint,''),p.width,p.height,coalesce(p.thumbnail_webp_path,'')
+ FROM picture_sets ps JOIN pictures p ON ps.id=p.set_id WHERE ps.scene_id=$1 AND NOT ps.manual`, id)
 	if e != nil {
 		return nil
 	}

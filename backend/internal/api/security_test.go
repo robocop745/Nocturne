@@ -144,8 +144,8 @@ func TestSecurity(t *testing.T) {
 	}
 	s.streams = streaming.New(t.Context(), t.TempDir(), t.TempDir(), false, time.Minute, nil)
 	var oldStopped, activeStopped bool
-	defer s.streams.Track(id, fmt.Sprintf("%x:old", digest(current.Value)), true, func() { oldStopped = true })()
-	defer s.streams.Track(id, fmt.Sprintf("%x:active", digest(cookie.Value)), true, func() { activeStopped = true })()
+	defer s.streams.Track(id, 1, fmt.Sprintf("%x:old", digest(current.Value)), true, func() { oldStopped = true })()
+	defer s.streams.Track(id, 1, fmt.Sprintf("%x:active", digest(cookie.Value)), true, func() { activeStopped = true })()
 	for _, a := range list {
 		if !a.Current {
 			call("auth/revoke", obj{"id": a.ID}, 204)
@@ -192,8 +192,42 @@ func TestSecurity(t *testing.T) {
 	cookie = &http.Cookie{Name: cookieName, Value: userSession}
 	call("admin/users", nil, 403)
 	cookie = active
+	// Removing access to one scene must not stop another stream.
+	var sceneID, otherID, sharedID int64
+	for i, dest := range []*int64{&sceneID, &otherID} {
+		if err := pool.QueryRow("INSERT INTO scenes(title,path,manual) VALUES('access',$1,true) RETURNING id", fmt.Sprintf("/media/rule-%d.mp4", i)).Scan(dest); err != nil {
+			t.Fatal(err)
+		}
+		defer pool.Exec("DELETE FROM scenes WHERE id=$1", *dest)
+	}
+	if _, err := pool.Exec("INSERT INTO scene_tags VALUES($1,$3),($2,$3)", sceneID, otherID, tag); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow("INSERT INTO tags(name,source,external_id) VALUES($1,'local',$2) RETURNING id", rand.Text(), rand.Text()).Scan(&sharedID); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Exec("DELETE FROM tags WHERE id=$1", sharedID)
+	var deniedStopped, allowedStopped bool
+	defer s.streams.Track(uid, sceneID, "restricted", true, func() { deniedStopped = true })()
+	defer s.streams.Track(uid, otherID, "other", false, func() { allowedStopped = true })()
+	account["allowed"] = []int64{tag}
+	account["blocked"] = []int64{sharedID}
+	call("admin/users", account, 204)
+	if deniedStopped || allowedStopped {
+		t.Fatal("authorized streams stopped")
+	}
+	s.curationRoutes(router, nil)
+	call("labels", obj{"action": "assign", "scene": sceneID, "id": sharedID}, 200)
+	if !deniedStopped || allowedStopped {
+		t.Fatal("shared tag did not selectively revoke access")
+	}
+	account["allowed"] = []int64{}
+	call("admin/users", account, 204)
+	if !allowedStopped || activeStopped {
+		t.Fatal("whitelist change did not stop affected streams")
+	}
 	var userStopped bool
-	defer s.streams.Track(uid, fmt.Sprintf("%x:user", digest(userSession)), true, func() { userStopped = true })()
+	defer s.streams.Track(uid, 1, fmt.Sprintf("%x:user", digest(userSession)), true, func() { userStopped = true })()
 	account["enabled"] = false
 	call("admin/users", account, 204)
 	if !userStopped || activeStopped {
@@ -270,26 +304,47 @@ func TestDirectRevokeDuringResponse(t *testing.T) {
 	}
 	defer pool.Exec("DELETE FROM sessions WHERE digest=$1", digest(token))
 	s := server{db: pool, streams: streaming.New(t.Context(), t.TempDir(), t.TempDir(), false, time.Minute, nil)}
-	file, err := os.CreateTemp(t.TempDir(), "video")
-	if err != nil {
+	var sid int64
+	if err = pool.QueryRow("INSERT INTO scenes(title,path,duration_seconds,manual) VALUES('stream','/media/direct.mp4',12,true) RETURNING id").Scan(&sid); err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
-	const size = 2 << 20
-	if err = file.Truncate(size); err != nil {
-		t.Fatal(err)
-	}
-	req := httptest.NewRequest("GET", "/api/media/video/1/source.mp4", nil)
-	req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
-	out := &revokeOnWrite{httptest.NewRecorder(), func() {
-		reply := httptest.NewRecorder()
-		s.logout(reply, req)
-		if reply.Code != 204 {
-			t.Fatal("logout failed", reply.Code)
+	defer pool.Exec("DELETE FROM scenes WHERE id=$1", sid)
+	for _, action := range []string{"whitelist", "logout"} {
+		file, err := os.CreateTemp(t.TempDir(), "video")
+		if err != nil {
+			t.Fatal(err)
 		}
-	}}
-	s.serveStream(out, req, uid, clientKey(req, ""), "source.mp4", file, true)
-	if n := out.Body.Len(); n == 0 || n >= size {
-		t.Fatal("incorrect number of bytes after revoke", n)
+		defer file.Close()
+		const size = 2 << 20
+		if err = file.Truncate(size); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest("GET", "/api/media/video/1/source.mp4", nil)
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+		out := &revokeOnWrite{httptest.NewRecorder(), func() {
+			reply := httptest.NewRecorder()
+			if action == "whitelist" {
+				update := httptest.NewRequest("POST", "/api/admin/users", strings.NewReader(fmt.Sprintf(`{"id":%d,"role":"admin","enabled":true,"whitelist":true,"allowed":[],"blocked":[]}`, uid)))
+				update.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+				s.saveUser(reply, update)
+			} else {
+				s.logout(reply, req)
+			}
+			if reply.Code != 204 {
+				t.Fatal(action, reply.Code)
+			}
+		}}
+		s.serveStream(out, req, uid, sid, clientKey(req, ""), "source.mp4", file, true)
+		if n := out.Body.Len(); n == 0 || n >= size {
+			t.Fatal(action, "incorrect number of bytes after revoke", n)
+		}
+		if action == "whitelist" {
+			if s.streamVisible(t.Context(), uid, sid) {
+				t.Fatal("scene remains visible with empty whitelist")
+			}
+			if _, err := pool.Exec("UPDATE users SET whitelist_enabled=false WHERE id=$1", uid); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }

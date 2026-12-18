@@ -92,10 +92,13 @@ func localLabel(ctx context.Context, tx *sql.Tx, name string) (int64, error) {
 	return id, err
 }
 
-func (s *server) commitCatalog(tx *sql.Tx, w http.ResponseWriter, id int64) bool {
+func (s *server) commitCatalog(tx *sql.Tx, w http.ResponseWriter, id, scene int64) bool {
 	if tx.Commit() != nil {
 		w.WriteHeader(503)
 		return false
+	}
+	if scene > 0 {
+		s.recheckStreams(0, scene)
 	}
 	if s.index != nil {
 		s.index.Changed()
@@ -181,7 +184,7 @@ func (s *server) labels(w http.ResponseWriter, r *http.Request, u user) {
 		w.WriteHeader(409)
 		return
 	}
-	s.commitCatalog(tx, w, in.ID)
+	s.commitCatalog(tx, w, in.ID, in.Scene)
 }
 
 type curation struct {
@@ -267,7 +270,7 @@ func (s *server) curate(w http.ResponseWriter, r *http.Request, u user, worker *
 		w.WriteHeader(409)
 		return
 	}
-	if s.commitCatalog(tx, w, in.ID) && video != "" && worker.Preview != nil {
+	if s.commitCatalog(tx, w, in.ID, in.ID) && video != "" && worker.Preview != nil {
 		worker.Preview(in.ID)
 	}
 }
@@ -304,7 +307,7 @@ func insertMedia(ctx context.Context, tx *sql.Tx, in curation, m scanner.Info, p
 		return 0, err
 	}
 	for _, p := range m.Pictures {
-		if _, err = tx.ExecContext(ctx, "INSERT INTO pictures(set_id,path,width,height,thumbnail_webp_path,ordinal) VALUES($1,$2,$3,$4,$5,$6)", set, p.Path, p.Width, p.Height, p.Thumbnail, p.Order); err != nil {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO pictures(set_id,path,width,height,thumbnail_webp_path,ordinal,fingerprint) VALUES($1,$2,$3,$4,$5,$6,$7)", set, p.Path, p.Width, p.Height, p.Thumbnail, p.Order, p.Fingerprint); err != nil {
 			return 0, err
 		}
 	}

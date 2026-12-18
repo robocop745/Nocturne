@@ -1,5 +1,29 @@
 # Nocturne – Code-Review zu Performance, Sicherheit und Ausfallsicherheit
 
+## Nachprüfung von [`5634b6a`](https://github.com/robocop745/Nocturne/commit/5634b6ab99bf2d6409c72079125542465f569e19)
+
+Alle neun Befunde der Nachprüfung sind im aktuellen Stand bearbeitet. Die [Update-Hinweise](README.md#update-nach-dem-code-review) beschreiben die Migrationen 014 bis 016 und den Umgang mit offenen Meldungen.
+
+| Nr. | Korrektur | Prüfung |
+| --- | --- | --- |
+| 1 | Whisparr-Löschungen erfordern eine passende Datei-ID oder eine eindeutige Bestätigung von Whisparr, dass keine Datei mehr vorliegt. Eine verspätete Meldung lässt Ersatzdatei und zugehörige Fehler unberührt. | [Passende, veraltete, fehlende und widersprüchliche Dateiangaben](backend/internal/api/import_test.go) |
+| 2 | Vollansicht und Download von Fotos prüfen den Fingerabdruck der geöffneten Datei. Ältere manuelle Alben erhalten ihn nach erfolgreichem Abgleich mit der gespeicherten Vorschau. | [Ausgetauschte Datei und Altbestand](backend/internal/api/import_test.go) |
+| 3 | Bei Änderungen der Sichtbarkeit prüft das Backend laufende Übertragungen und HLS-Aufträge je Konto und Szene. | [Sperre per gemeinsamem Tag, leere Whitelist während Direct Play und parallele berechtigte Übertragung](backend/internal/api/security_test.go) |
+| 4 | Verzögerte Downloads werden erneut abgefragt. Endgültige Fehler bleiben samt Ursprungsereignis sichtbar. Admins können das konkrete Ereignis erneut einreihen oder verwerfen. | [Wiederanlauf, gezielte Wiederholung, doppelte Anforderung und Verwerfen](backend/internal/api/import_test.go) |
+| 5 | Der Import gleicht Tag- und Performerzuordnungen gezielt ab. Der Suchindex erhält pro Dokument und Transaktion höchstens eine neue Revision. | [Unveränderte Zeilenversionen](backend/internal/api/import_test.go) und [Migration 015](backend/migrations/015_coalesce_index_changes.up.sql) |
+| 6 | Auch bei einem zuvor erreichbaren Suchdienst kann PostgreSQL vollständig in SQL ausgewertete Filter samt Facetten übernehmen. Freitext bleibt bei Ausfall gesperrt. | [Suchdienstfehler bei aktuellem Index und leerer Treffermenge](backend/internal/api/search_test.go) |
+| 7 | Die Vorschauprüfung behält offene Prüfungen nach einem Ausfall und erkennt wieder verfügbare Dateien beim nächsten Abgleich. | [Cache-Wiederherstellung bei pausiertem Worker](backend/internal/api/queue_test.go) |
+| 8 | Unerreichbare Symlinks zu bekannten Fotos oder Unterordnern erzeugen einen Lesefehler. Die gespeicherten Bilder bleiben erhalten. | [Defekter und wiederhergestellter Link](backend/internal/api/import_test.go) |
+| 9 | Die Fotoübersicht liefert auch hinter der letzten Seite die Gesamtzahl der sichtbaren Sets. Die Navigation korrigiert ungültige Seiten. | [SQL-Abfrage](backend/internal/api/photos.go) und [Browser-Test](frontend/tests/app.spec.js) |
+
+**Prüfumfang.** 39 Go-Tests mit Race Detector und 41 Playwright-Tests bestanden. Der Integrationslauf verwendete PostgreSQL 17, Meilisearch 1.16, FFmpeg und Chromium. Auch `go vet`, Svelte-Typprüfung und beide Builds waren erfolgreich. Die Tests liefen mit synthetischen Daten. Die produktive Unraid-Installation und die Quadro P2000 waren nicht Teil des Tests.
+
+**Migration und Last.** Beim Test ab Schema 013 blieben offene Aufträge und frühere Fehlermeldungen erhalten. 52 Änderungen an Tag-Zuordnungen einer Szene innerhalb einer Transaktion erzeugten eine Indexrevision. Eine Folgeänderung in einer zweiten Transaktion erzeugte eine weitere. Beim dreimaligen Abgleich von 1.000 Szenen mit 26.000 unveränderten Tag-Zuordnungen wurden jeweils null Zuordnungen neu geschrieben. Der [Katalogtest](backend/test-catalog.sql) mit insgesamt 11.000 Szenen und 326.000 Zuordnungen prüfte auch die Konsistenz nach einer Sperrregel.
+
+---
+
+## Ursprüngliche Prüfung und erste Korrekturen
+
 Geprüfter Stand [`0b16d02`](https://github.com/robocop745/Nocturne/commit/0b16d0213f8157b99d346d7dd11c9a5ddb7313bc). Alle acht Befunde waren zum Zeitpunkt der Prüfung offen. Die vorgeschlagenen Tests beschreiben, wie sich spätere Korrekturen überprüfen lassen.
 
 **Zuerst sollten bestätigte Webhooks, bestehende Fotodaten und laufende Trickplay-Aufträge gegen Ausfälle abgesichert werden.** Die größten absehbaren Performanceprobleme entstehen durch Dateisystemzugriffe und Indexarbeit während einer Benutzeranfrage.

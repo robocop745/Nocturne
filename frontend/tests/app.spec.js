@@ -309,6 +309,9 @@ test.describe('language preferences', () => {
                 {
                   instance_id: 1,
                   movie_id: 12,
+                  delivery_id: 8,
+                  attempts: 4,
+                  file_id: 9,
                   event: 'Rename',
                   reason: 'ffprobe',
                   path: '/media/Sommer.mp4',
@@ -327,6 +330,14 @@ test.describe('language preferences', () => {
       page.getByText('FFprobe could not analyze the file'),
     ).toBeVisible();
     await expect(page.getByText('/media/Sommer.mp4')).toBeVisible();
+    await expect(page.getByText(/Webhook #8/)).toBeVisible();
+    const delivery = page.waitForRequest('**/api/admin/retry');
+    await page.getByRole('button', { name: 'Retry', exact: true }).click();
+    expect((await delivery).postDataJSON()).toEqual({
+      instance_id: 1,
+      movie_id: 12,
+      delivery_id: 8,
+    });
     const scan = page.waitForRequest(
       (r) => r.method() === 'POST' && r.url().endsWith('/whisparr/scan'),
     );
@@ -966,4 +977,30 @@ test('profile pages preserve the independent scene and photo offsets', async ({p
   await expect(page).toHaveURL(/4\?page=2$/);
   await page.getByRole('navigation', {name:'Foto-Sets'}).getByText('Weiter').click();
   await expect(page).toHaveURL(/page=2&set_page=2$/);
+  await expect(page.getByText('2 / 2')).toHaveCount(2);
+});
+
+test('removed photo pages return to the last available page', async ({page}) => {
+  await page.route('**/api/photos?*', route =>
+    route.fulfill({ json: { sets: [], total: 37 } }),
+  );
+  await page.goto('/photos?page=8');
+  await expect(page).toHaveURL(/photos\?page=2$/);
+  await expect(page.getByText('2 / 2')).toBeVisible();
+  await page.route('**/api/studios/4*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    return route.fulfill({
+      json: {
+        name: params.has('set_page') ? 'Old page' : 'Current page',
+        count: 72,
+        set_count: 0,
+        scenes: [],
+        sets: [],
+      },
+    });
+  });
+  await page.goto('/studios/4?page=2&set_page=4');
+  await expect(page).toHaveURL(/studios\/4\?page=2$/);
+  await expect(page.getByRole('heading', { name: 'Current page' })).toBeVisible();
+  await expect(page.getByText('2 / 2')).toBeVisible();
 });

@@ -45,6 +45,7 @@ type Worker struct {
 	photos     PhotoStatus
 	Preview    func(int64)
 	Changed    func()
+	Recheck    func(int64)
 	queue      []job
 	recovering bool
 	DB         *sql.DB
@@ -126,31 +127,21 @@ func (w *Worker) drain(task job) {
 		} else if task.instance != 0 {
 			err = w.run(ctx, task.instance, task.id, task.file, task.event)
 		}
-		if task.delivery != 0 && w.acknowledge(&task, err) {
-			cancel()
-			continue
-		}
-		if err != nil {
+		if task.delivery != 0 {
+			if w.acknowledge(&task, err) {
+				cancel()
+				continue
+			}
+		} else if err != nil {
 			event := task.event
 			if event == "" {
 				event = "Sync"
 			}
-			reason, path := "upstream", ""
-			var failure scanner.Failure
-			if errors.As(err, &failure) {
-				reason, path = failure.Reason, failure.Path
-			}
-			var status responseError
-			if errors.As(err, &status) {
-				reason = fmt.Sprintf("http_%d", status)
-			}
-			if ctx.Err() != nil {
-				reason = "timeout"
-			}
+			reason, path := failureDetails(err)
 			reportCtx, finish := context.WithTimeout(context.Background(), 5*time.Second)
 			w.Report(reportCtx, task.instance, task.id, event, path, reason)
 			finish()
-		} else if task.instance != 0 && (task.id == 0 || task.event == "MovieFileDelete") {
+		} else if task.instance != 0 && task.id == 0 {
 			w.resolve(ctx, task.instance, task.id)
 		}
 		if task.id == 0 && task.event != "Photos" {
@@ -203,20 +194,36 @@ type refs struct {
 	portraits map[string]string
 }
 
+// Only clear diagnostics when this delivery actually matched a row.
+// The importer serializes upstream lookups and all changes to file IDs.
+func (w *Worker) removeFile(ctx context.Context, instance, movie int64, file *int64) error {
+	var changed int64
+	err := w.DB.QueryRowContext(ctx, `WITH detached AS (
+ UPDATE scenes SET instance_id=NULL,whisparr_id=NULL,file_id=NULL
+ WHERE manual AND instance_id=$1 AND whisparr_id=$2 AND ($3::bigint IS NULL OR file_id=$3) RETURNING id),
+ removed AS (DELETE FROM scenes WHERE NOT manual AND instance_id=$1 AND whisparr_id=$2
+ AND ($3::bigint IS NULL OR file_id=$3) RETURNING id),
+ matched AS (SELECT id FROM detached UNION ALL SELECT id FROM removed),
+ cleared AS (DELETE FROM media_issues WHERE instance_id=$1 AND movie_id=$2 AND EXISTS(SELECT FROM matched))
+ SELECT coalesce((SELECT id FROM matched),0)`, instance, movie, file).Scan(&changed)
+	if err == nil && changed > 0 {
+		if w.Recheck != nil {
+			w.Recheck(changed)
+		}
+		if w.Changed != nil {
+			w.Changed()
+		}
+	}
+	return err
+}
+
 func (w *Worker) run(ctx context.Context, instance, id, file int64, event string) error {
 	i, e := w.Instance(ctx, instance)
 	if e != nil {
 		return e
 	}
-	if event == "MovieFileDelete" {
-		_, e = w.DB.ExecContext(ctx, `WITH detached AS (
- UPDATE scenes SET instance_id=NULL,whisparr_id=NULL,file_id=NULL
- WHERE manual AND instance_id=$1 AND whisparr_id=$2 AND ($3::bigint=0 OR file_id=$3))
- DELETE FROM scenes WHERE NOT manual AND instance_id=$1 AND whisparr_id=$2 AND ($3::bigint=0 OR file_id=$3)`, instance, id, file)
-		if e == nil && w.Changed != nil {
-			w.Changed()
-		}
-		return e
+	if event == "MovieFileDelete" && file > 0 {
+		return w.removeFile(ctx, instance, id, &file)
 	}
 	library, e := w.LibraryPath(ctx)
 	if e != nil {
@@ -230,6 +237,19 @@ func (w *Worker) run(ctx context.Context, instance, id, file int64, event string
 		e = i.get(ctx, fmt.Sprintf("movie/%d", id), &m)
 		if e == nil && m.ID != id {
 			return errors.New("id mismatch")
+		}
+		if e == nil {
+			// A missing event file ID is never a wildcard. Only an explicit,
+			// consistent no-file response authorizes removal by movie ID.
+			hasReference := m.MovieFileID != 0 || m.MovieFile.ID != 0 || m.MovieFile.Path != "" || m.MovieFile.RelativePath != ""
+			if event == "MovieFileDelete" && m.HasFile != nil && !*m.HasFile && !hasReference {
+				return w.removeFile(ctx, instance, id, nil)
+			}
+			if event == "Download" || event == "MovieFileDelete" {
+				if (m.HasFile != nil && !*m.HasFile) || (m.MovieFile.Path == "" && m.MovieFile.RelativePath == "") {
+					return errFilePending
+				}
+			}
 		}
 		movies = []movie{m}
 	}
@@ -438,41 +458,43 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs, l
 	sid := key(`INSERT INTO scenes(instance_id,whisparr_id,title,path,duration_seconds,width,height,video_codec,audio_codec,bitrate,fps,release_date,stash_id,studio_id,has_pictures,picture_count,poster,fanart,description,file_id)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12,'')::date,$13,$14,$15,$16,NULLIF($17,''),NULLIF($18,''),$19,$20)
  ON CONFLICT(instance_id,whisparr_id) DO UPDATE SET title=CASE WHEN scenes.manual THEN scenes.title ELSE excluded.title END,path=excluded.path,duration_seconds=excluded.duration_seconds,width=excluded.width,height=excluded.height,video_codec=excluded.video_codec,audio_codec=excluded.audio_codec,bitrate=excluded.bitrate,fps=excluded.fps,release_date=excluded.release_date,stash_id=excluded.stash_id,studio_id=excluded.studio_id,has_pictures=excluded.has_pictures,picture_count=excluded.picture_count,poster=coalesce(excluded.poster,scenes.poster),fanart=coalesce(excluded.fanart,scenes.fanart),description=CASE WHEN scenes.manual THEN scenes.description ELSE excluded.description END,file_id=excluded.file_id RETURNING id`, i.ID, m.ID, m.Title, path, info.Duration, info.Width, info.Height, info.Video, info.Audio, info.Bitrate, info.FPS, strings.Split(m.ReleaseDate, "T")[0], stash(first(m.StashID, m.ForeignID)), studioID, len(info.Pictures) > 0, len(info.Pictures), poster, fanart, m.Overview, m.MovieFileID)
-	if complete && len(cast) > 0 {
-		exec("DELETE FROM scene_performers WHERE scene_id=$1", sid)
-	}
+	performers := make([]int64, 0, len(cast))
 	for _, p := range cast {
 		aliases, _ := json.Marshal(p.Aliases)
 		pid := key(`INSERT INTO performers(name,external_ref,stash_id,aliases,gender,image) VALUES($1,$2,$3,$4,$5,NULLIF($6,'')) ON CONFLICT(external_ref) DO UPDATE SET name=excluded.name,aliases=CASE WHEN excluded.aliases='[]'::jsonb THEN performers.aliases ELSE excluded.aliases END,
  gender=coalesce(nullif(excluded.gender,''),performers.gender),image=coalesce(excluded.image,performers.image),stash_id=coalesce(excluded.stash_id,performers.stash_id) RETURNING id`, p.display, p.ref, stash(p.StashID), string(aliases), p.Gender, p.photo)
-		exec("INSERT INTO scene_performers VALUES($1,$2) ON CONFLICT DO NOTHING", sid, pid)
+		performers = append(performers, pid)
+	}
+	if complete && len(performers) > 0 {
+		exec("DELETE FROM scene_performers WHERE scene_id=$1 AND NOT (performer_id=ANY($2::bigint[]))", sid, performers)
+	}
+	if len(performers) > 0 {
+		exec(`INSERT INTO scene_performers SELECT DISTINCT $1::bigint,p FROM unnest($2::bigint[]) p
+        WHERE NOT EXISTS(SELECT FROM scene_performers WHERE scene_id=$1 AND performer_id=p)
+        ON CONFLICT DO NOTHING`, sid, performers)
 	}
 	// A missing list is not proof of removal. Never silently drop a deny rule
 	// when an upstream response contains only a subset of the previous tags.
+	genres, system := map[string]string{}, map[string]string{}
 	genresOK, tagsOK := len(m.Genres) > 0, len(m.Tags) > 0
 	for _, name := range m.Genres {
-		genresOK = genresOK && strings.TrimSpace(name) != ""
+		name = strings.TrimSpace(name)
+		if name == "" {
+			genresOK = false
+			continue
+		}
+		genres[strings.ToLower(name)] = name
 	}
 	for _, id := range m.Tags {
-		tagsOK = tagsOK && strings.TrimSpace(r.tags[id]) != ""
-	}
-	exec(`DELETE FROM scene_tags st USING tags t WHERE st.scene_id=$1 AND t.id=st.tag_id
- AND ((t.source='stashdb' AND $2) OR (t.source='whisparr' AND $3))
- AND NOT EXISTS(SELECT FROM user_tag_rules WHERE tag_id=t.id AND policy='deny')`, sid, genresOK, tagsOK)
-	link := func(source, name, external string, instance any) {
-		tid := key(`INSERT INTO tags(source,name,external_id,instance_id) VALUES($1,$2,$3,$4) ON CONFLICT(source,instance_id,external_id) WHERE external_id IS NOT NULL DO UPDATE SET name=excluded.name RETURNING id`, source, name, external, instance)
-		exec("INSERT INTO scene_tags VALUES($1,$2) ON CONFLICT DO NOTHING", sid, tid)
-	}
-	for _, name := range m.Genres {
-		if name = strings.TrimSpace(name); name != "" {
-			link("stashdb", name, strings.ToLower(name), nil)
+		name := strings.TrimSpace(r.tags[id])
+		if name == "" {
+			tagsOK = false
+			continue
 		}
+		system[fmt.Sprint(id)] = name
 	}
-	for _, id := range m.Tags {
-		if name := strings.TrimSpace(r.tags[id]); name != "" {
-			link("whisparr", name, fmt.Sprint(id), i.ID)
-		}
-	}
+	syncTags(exec, sid, "stashdb", nil, genres, genresOK)
+	syncTags(exec, sid, "whisparr", i.ID, system, tagsOK)
 	exec("DELETE FROM media_issues WHERE instance_id=$1 AND movie_id=$2", i.ID, m.ID)
 	exec("INSERT INTO video_probes VALUES($1,$2) ON CONFLICT(scene_id) DO UPDATE SET fingerprint=excluded.fingerprint", sid, info.Fingerprint)
 	savePhotos(exec, key, sid, i.ID, m.ID, info)
@@ -490,10 +512,42 @@ func (w *Worker) importMovie(ctx context.Context, i Instance, m movie, r refs, l
 	if failure != nil || tx.Commit() != nil {
 		return errors.New("database upsert failed")
 	}
+	if w.Recheck != nil {
+		w.Recheck(sid)
+	}
 	if w.Preview != nil {
 		w.Preview(sid)
 	}
 	return nil
+}
+
+// Resolve a source in bulk and change only links that differ. A sparse
+// upstream response may add known tags but cannot authorize removals.
+func syncTags(exec func(string, ...any), scene int64, source string, instance any, labels map[string]string, complete bool) {
+	if len(labels) == 0 {
+		return
+	}
+	ids, names := make([]string, 0, len(labels)), make([]string, 0, len(labels))
+	for id, name := range labels {
+		ids = append(ids, id)
+		names = append(names, name)
+	}
+	exec(`INSERT INTO tags(source,instance_id,external_id,name)
+ SELECT $1,$2,x.external_id,x.name FROM unnest($3::text[],$4::text[]) x(external_id,name)
+ WHERE NOT EXISTS (SELECT FROM tags t WHERE t.source=$1 AND t.instance_id IS NOT DISTINCT FROM $2::bigint
+ AND t.external_id=x.external_id AND t.name=x.name)
+ ORDER BY x.external_id
+ ON CONFLICT(source,instance_id,external_id) WHERE external_id IS NOT NULL
+ DO UPDATE SET name=excluded.name WHERE tags.name IS DISTINCT FROM excluded.name`, source, instance, ids, names)
+	if complete {
+		exec(`DELETE FROM scene_tags st USING tags t WHERE st.scene_id=$1 AND st.tag_id=t.id AND t.source=$2
+ AND (t.instance_id IS DISTINCT FROM $3::bigint OR NOT(t.external_id=ANY($4::text[])))
+ AND NOT EXISTS(SELECT FROM user_tag_rules WHERE tag_id=t.id AND policy='deny')`, scene, source, instance, ids)
+	}
+	exec(`INSERT INTO scene_tags SELECT $1,t.id FROM tags t
+ WHERE t.source=$2 AND t.instance_id IS NOT DISTINCT FROM $3::bigint AND t.external_id=ANY($4::text[])
+ AND NOT EXISTS(SELECT FROM scene_tags st WHERE st.scene_id=$1 AND st.tag_id=t.id)
+ ON CONFLICT DO NOTHING`, scene, source, instance, ids)
 }
 
 func savePhotos(exec func(string, ...any), key func(string, ...any) int64, sid, instance, movie int64, info scanner.Info) {

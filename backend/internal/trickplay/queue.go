@@ -276,7 +276,8 @@ func (w *Worker) next(ctx context.Context) bool {
    DELETE FROM preview_jobs WHERE scene_id=$1 AND revision=$2 AND claim=$3 AND $4 RETURNING scene_id),
    released AS (UPDATE preview_jobs SET running=false,claim=NULL,lease_until=NULL,failed=(revision=$2 AND $5)
     WHERE scene_id=$1 AND claim=$3 AND NOT(revision=$2 AND $4) RETURNING scene_id),
-   published AS (INSERT INTO preview_ready SELECT s.id,$6,s.path FROM finished f JOIN scenes s ON s.id=f.scene_id
+   inventoried AS (DELETE FROM preview_inventory USING finished WHERE preview_inventory.scene_id=finished.scene_id),
+       published AS (INSERT INTO preview_ready SELECT s.id,$6,s.path FROM finished f JOIN scenes s ON s.id=f.scene_id
     WHERE s.path=$7 AND $6<>'' ON CONFLICT(scene_id) DO UPDATE SET cache_key=excluded.cache_key,path=excluded.path)
    SELECT EXISTS(SELECT FROM finished UNION ALL SELECT FROM released)`, id, rev, claim, err == nil && !interrupted, err != nil && !interrupted, key, path).Scan(&applied)
 		stop()

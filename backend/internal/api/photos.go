@@ -74,9 +74,10 @@ func (s *server) covers(r *http.Request, k signingKey, uid int64, kind string, i
  SELECT ps.id,ps.scene_id,ps.added_at FROM picture_sets ps JOIN scenes s ON s.id=ps.scene_id
  WHERE ps.scene_id IN (SELECT scene_id FROM visible_ids($1)) AND EXISTS (SELECT FROM pictures p WHERE p.set_id=ps.id)`+scope+`
  ), page AS (SELECT * FROM authorized ORDER BY added_at DESC,id LIMIT $3 OFFSET $4)
- SELECT a.id,a.scene_id,s.title,(SELECT count(*) FROM pictures WHERE set_id=a.id),
- (SELECT id FROM pictures WHERE set_id=a.id ORDER BY ordinal,id LIMIT 1),(SELECT count(*) FROM authorized)
- FROM page a JOIN scenes s ON s.id=a.scene_id ORDER BY a.added_at DESC,a.id`, uid, id, limit, offset)
+ SELECT coalesce(a.id,0),coalesce(a.scene_id,0),coalesce(s.title,''),(SELECT count(*) FROM pictures WHERE set_id=a.id),
+ coalesce((SELECT id FROM pictures WHERE set_id=a.id ORDER BY ordinal,id LIMIT 1),0),counts.total
+ FROM (SELECT count(*) AS total FROM authorized) counts
+ LEFT JOIN page a ON true LEFT JOIN scenes s ON s.id=a.scene_id ORDER BY a.added_at DESC,a.id`, uid, id, limit, offset)
 	if e != nil {
 		return nil, 0, e
 	}
@@ -88,6 +89,10 @@ func (s *server) covers(r *http.Request, k signingKey, uid int64, kind string, i
 		var cover int64
 		if e = rows.Scan(&set.ID, &set.Scene, &set.Title, &set.Count, &cover, &total); e != nil {
 			return nil, 0, e
+		}
+		// The outer join supplies a count even for an empty page.
+		if set.ID == 0 {
+			continue
 		}
 		set.Cover = k.url(r, "thumb", cover)
 		sets = append(sets, set)
@@ -244,13 +249,38 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 		kind := chi.URLParam(r, "kind")
 		var query string
 		switch kind {
-		case "original", "view", "thumb":
-			col := "thumbnail_webp_path"
-			if kind == "original" || kind == "view" {
-				root = worker.Root
-				col = "path"
+		case "original", "view":
+			var path, fingerprint, thumb string
+			var manual bool
+			id := chi.URLParam(r, "id")
+			err := s.db.QueryRowContext(r.Context(), `SELECT p.path,coalesce(p.fingerprint,''),ps.manual,coalesce(p.thumbnail_webp_path,'')
+ FROM pictures p JOIN picture_sets ps ON ps.id=p.set_id WHERE p.id=$2 AND visible_scene($1,ps.scene_id)`, u.ID, id).Scan(&path, &fingerprint, &manual, &thumb)
+			if err != nil {
+				w.WriteHeader(404)
+				return
 			}
-			query = "SELECT p." + col + " FROM pictures p JOIN picture_sets ps ON ps.id=p.set_id WHERE p.id=$2 AND visible_scene($1,ps.scene_id)"
+			if fingerprint == "" && manual {
+				fingerprint, err = scanner.LegacyFingerprint(r.Context(), worker.Root, path, thumb, worker.Cache)
+				if err == nil {
+					err = s.db.QueryRowContext(r.Context(), `UPDATE pictures p SET fingerprint=$1 FROM picture_sets ps
+ WHERE p.id=$2 AND p.path=$3 AND ps.id=p.set_id AND ps.manual AND visible_scene($4,ps.scene_id)
+ AND (p.fingerprint IS NULL OR p.fingerprint=$1) AND p.thumbnail_webp_path=$5 RETURNING p.fingerprint`, fingerprint, id, path, u.ID, thumb).Scan(&fingerprint)
+				}
+				if err != nil {
+					w.WriteHeader(404)
+					return
+				}
+			}
+			f, err := scanner.VerifiedImage(worker.Root, path, fingerprint)
+			if err != nil {
+				w.WriteHeader(404)
+				return
+			}
+			defer f.Close()
+			servePhoto(w, r, worker.Cache, f, path, kind == "view")
+			return
+		case "thumb":
+			query = "SELECT p.thumbnail_webp_path FROM pictures p JOIN picture_sets ps ON ps.id=p.set_id WHERE p.id=$2 AND visible_scene($1,ps.scene_id)"
 		case "poster", "fanart":
 			query = "SELECT " + kind + " FROM scenes WHERE id=$2 AND visible_scene($1,id)"
 		case "studio":
@@ -266,21 +296,11 @@ func (s *server) photoRoutes(router chi.Router, worker *whisparr.Worker) {
 			w.WriteHeader(404)
 			return
 		}
-		var f *os.File
-		if kind == "original" || kind == "view" {
-			f, e = scanner.OpenImage(root, file)
-			if e == nil {
-				defer f.Close()
-				servePhoto(w, r, worker.Cache, f, file, kind == "view")
-				return
-			}
-		} else {
-			if !imageKey.MatchString(file) {
-				w.WriteHeader(404)
-				return
-			}
-			f, e = os.OpenInRoot(root, file)
+		if !imageKey.MatchString(file) {
+			w.WriteHeader(404)
+			return
 		}
+		f, e := os.OpenInRoot(root, file)
 		if e != nil {
 			w.WriteHeader(404)
 			return

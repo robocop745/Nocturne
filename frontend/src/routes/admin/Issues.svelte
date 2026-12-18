@@ -8,6 +8,9 @@
   type Issue = {
     instance_id: number;
     movie_id: number;
+    delivery_id?: number;
+    attempts?: number;
+    file_id?: number;
     seen_at: string;
     event: string;
     path: string;
@@ -15,13 +18,25 @@
   };
   import { post } from '$lib/catalog';
   let retryMessage = $state('');
-  async function retry(issue: Issue) {
+  async function retry(issue: Issue, dismiss = false) {
+    if (
+      dismiss &&
+      !confirm(
+        tr('Fehlgeschlagenen Webhook verwerfen? Die Szene bleibt unverändert.'),
+      )
+    )
+      return;
     try {
       await post('admin/retry', {
         instance_id: issue.instance_id,
         movie_id: issue.movie_id,
+        delivery_id: issue.delivery_id || undefined,
+        dismiss: dismiss || undefined,
       });
-      retryMessage = tr('Auftrag angenommen.');
+      retryMessage = dismiss
+        ? tr('Webhook verworfen.')
+        : tr('Auftrag angenommen.');
+      report.retry();
     } catch (e) {
       retryMessage = (e as Error).message;
     }
@@ -41,6 +56,7 @@
     ffprobe: tr('FFprobe konnte die Datei nicht analysieren'),
     thumbnail: tr('Vorschaubild fehlgeschlagen'),
     metadata: tr('Ungültige Metadaten oder Datenbankfehler'),
+    file_pending: tr('Whisparr hat den Dateistatus noch nicht bestätigt.'),
     upstream: tr('Whisparr-Anfrage fehlgeschlagen'),
     queue: tr('Webhook-Warteschlange voll'),
     payload: tr('Ungültiges Webhook-Ereignis'),
@@ -83,11 +99,23 @@
           {tr('· Instanz')} {issue.instance_id}{/if}{#if issue.movie_id}
           {tr('· Film')} {issue.movie_id}{/if}
       </p>
+      {#if issue.delivery_id}
+        <p class="muted text-sm">
+          Webhook #{issue.delivery_id} · {issue.attempts}
+          {tr('Versuche')}{#if issue.file_id}
+            · {tr('Datei-ID')} {issue.file_id}{/if}
+        </p>
+      {/if}
       {#if issue.path}<code>{issue.path}</code>{/if}
       {#if issue.movie_id && issue.instance_id}
         <button class="soft" onclick={() => retry(issue)}>
           {tr('Erneut versuchen')}
         </button>
+        {#if issue.delivery_id}
+          <button class="soft" onclick={() => retry(issue, true)}>
+            {tr('Webhook verwerfen')}
+          </button>
+        {/if}
       {/if}
     </article>
   {:else}{#if report.data}<p>{tr('Keine offenen Meldungen')}</p>{/if}{/each}

@@ -24,11 +24,11 @@
 <div class="cards" class:compact>
   {#each sets.data?.sets ?? [] as item}<Card {item} />{/each}
 </div>
-{#if sets.data?.total === 0 && !page.url.searchParams.has('page')}<div
-    class="empty"
-  >
+{#if sets.data?.total === 0 && !sets.loading}<div class="empty">
     {tr('Keine Foto-Sets vorhanden')}
     <ScanLink />
   </div>{/if}
 
-<Pager total={sets.data?.total ?? 0} label={tr('Foto-Sets')} />
+{#if sets.data && !sets.loading}
+  <Pager total={sets.data.total} label={tr('Foto-Sets')} />
+{/if}

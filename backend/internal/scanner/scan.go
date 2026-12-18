@@ -288,7 +288,16 @@ func scanFolder(ctx context.Context, root *os.Root, sidecar, folder string, cach
 			target, e := root.Stat(name)
 			if e != nil {
 				// A skipped link may previously have pointed to a readable subtree.
-				m.Unreadable = append(m.Unreadable, "/media/"+name)
+				path := "/media/" + name
+				m.Unreadable = append(m.Unreadable, path)
+				// Report links that previously supplied photos, including
+				// a directory with many children. Ignore unrelated links.
+				for old := range m.Previous {
+					if old == path || strings.HasPrefix(old, path+"/") {
+						m.Issues = append(m.Issues, Failure{path, "read"})
+						break
+					}
+				}
 				continue
 			}
 			mode = target.Mode()
@@ -380,6 +389,48 @@ func OpenImage(base, path string) (*os.File, error) {
 	return openImage(root, path)
 }
 
+// Check the opened descriptor, never a second lookup of a symlink.
+func VerifiedImage(base, path, expected string) (*os.File, error) {
+	if expected == "" {
+		return nil, os.ErrInvalid
+	}
+	f, err := OpenImage(base, path)
+	if err != nil {
+		return nil, err
+	}
+	st, err := f.Stat()
+	if err != nil || Fingerprint(path, st) != expected {
+		f.Close()
+		return nil, os.ErrInvalid
+	}
+	return f, nil
+}
+
+// Manual sets created before fingerprints were stored are not rescanned.
+// Revalidate their content against the originally generated thumbnail.
+func LegacyFingerprint(ctx context.Context, base, path, thumb string, cache imaging.Cache) (string, error) {
+	if !thumbnailName.MatchString(thumb) {
+		return "", os.ErrInvalid
+	}
+	f, err := OpenImage(base, path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if _, err = probe(ctx, f); err != nil {
+		return "", err
+	}
+	name, err := cache.Thumbnail(ctx, f, path)
+	if err != nil || name != thumb {
+		return "", os.ErrInvalid
+	}
+	return Fingerprint(path, st), nil
+}
+
 // os.Root resolves relative links atomically within the read-only mount.
 func openImage(root *os.Root, path string) (*os.File, error) {
 	name, ok := strings.CutPrefix(path, "/media/")
@@ -426,6 +477,11 @@ func Inspect(ctx context.Context, base string, paths []string, cache imaging.Cac
 		if e != nil {
 			return Info{}, "", Failure{path, "read"}
 		}
+		st, e := f.Stat()
+		if e != nil {
+			f.Close()
+			return Info{}, "", Failure{path, "read"}
+		}
 		info, e := probe(ctx, f)
 		if e != nil {
 			f.Close()
@@ -437,7 +493,7 @@ func Inspect(ctx context.Context, base string, paths []string, cache imaging.Cac
 			if e != nil {
 				return Info{}, "", Failure{path, "thumbnail"}
 			}
-			result.Pictures = append(result.Pictures, Picture{Path: path, Thumbnail: thumb, Width: info.Width, Height: info.Height, Order: len(result.Pictures)})
+			result.Pictures = append(result.Pictures, Picture{Fingerprint: Fingerprint(path, st), Path: path, Thumbnail: thumb, Width: info.Width, Height: info.Height, Order: len(result.Pictures)})
 		} else {
 			f.Close()
 			if video != "" || info.Duration <= 0 {

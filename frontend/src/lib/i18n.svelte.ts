@@ -314,6 +314,14 @@ const english = {
   'Ungültige Metadaten oder Datenbankfehler':
     'Invalid metadata or database error',
   'Whisparr-Anfrage fehlgeschlagen': 'Whisparr request failed',
+  'Fehlgeschlagenen Webhook verwerfen? Die Szene bleibt unverändert.':
+    'Discard failed webhook? The scene will stay unchanged.',
+  'Webhook verworfen.': 'Webhook discarded.',
+  'Webhook verwerfen': 'Discard webhook',
+  Versuche: 'attempts',
+  'Datei-ID': 'File ID',
+  'Whisparr hat den Dateistatus noch nicht bestätigt.':
+    'Whisparr has not confirmed the file status yet.',
   'Webhook-Warteschlange voll': 'Webhook queue full',
   'Ungültiges Webhook-Ereignis': 'Invalid webhook event',
   'Bibliotheks-Scan': 'Library scan',

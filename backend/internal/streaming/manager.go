@@ -93,44 +93,73 @@ func (m *Manager) Stop(client string) { m.mu.Lock(); defer m.mu.Unlock(); m.stop
 var ErrLimit = errors.New("transcode limit reached")
 
 type response struct {
-	owner  int64
-	client string
-	direct bool
-	stop   func()
+	owner, scene int64
+	client       string
+	direct       bool
+	stop         func()
 }
 
 // Track open files separately from encoder jobs. Several range requests may
 // be in flight for one tab when a session is revoked.
-func (m *Manager) Track(owner int64, client string, direct bool, stop func()) func() {
+func (m *Manager) Track(owner, scene int64, client string, direct bool, stop func()) func() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.responses == nil {
 		m.responses = make(map[*response]struct{})
 	}
-	r := &response{owner, client, direct, stop}
+	r := &response{owner, scene, client, direct, stop}
 	m.responses[r] = struct{}{}
 	return func() { m.mu.Lock(); delete(m.responses, r); m.mu.Unlock() }
 }
 func (m *Manager) StopOwner(owner int64) {
-	m.stopMatching(func(uid int64, client string) bool { return uid == owner })
+	m.stopMatching(func(uid, scene int64, client string) bool { return uid == owner })
 }
 func (m *Manager) StopSession(prefix string) {
-	m.stopMatching(func(uid int64, client string) bool { return strings.HasPrefix(client, prefix) })
+	m.stopMatching(func(uid, scene int64, client string) bool { return strings.HasPrefix(client, prefix) })
 }
 func (m *Manager) StopOthers(owner int64, keep string) {
-	m.stopMatching(func(uid int64, client string) bool { return uid == owner && !strings.HasPrefix(client, keep) })
+	m.stopMatching(func(uid, scene int64, client string) bool { return uid == owner && !strings.HasPrefix(client, keep) })
 }
-func (m *Manager) stopMatching(matches func(int64, string) bool) {
+
+// Recheck only active owner/scene pairs. Never wait for SQL holding the
+// manager lock. New requests recheck their own access after registration.
+func (m *Manager) Recheck(owner, scene int64, allowed func(int64, int64) bool) {
+	type pair struct{ owner, scene int64 }
+	m.mu.Lock()
+	active := map[pair]bool{}
+	add := func(uid, sid int64) {
+		if (owner == 0 || owner == uid) && (scene == 0 || scene == sid) {
+			active[pair{uid, sid}] = true
+		}
+	}
+	for r := range m.responses {
+		add(r.owner, r.scene)
+	}
+	for _, j := range m.jobs {
+		add(j.owner, j.scene)
+	}
+	m.mu.Unlock()
+	for p := range active {
+		if allowed(p.owner, p.scene) {
+			delete(active, p)
+		}
+	}
+	if len(active) > 0 {
+		m.stopMatching(func(uid, sid int64, _ string) bool { return active[pair{uid, sid}] })
+	}
+}
+
+func (m *Manager) stopMatching(matches func(int64, int64, string) bool) {
 	m.mu.Lock()
 	var stop []func()
 	for r := range m.responses {
-		if matches(r.owner, r.client) {
+		if matches(r.owner, r.scene, r.client) {
 			delete(m.responses, r)
 			stop = append(stop, r.stop)
 		}
 	}
 	for client, j := range m.jobs {
-		if matches(j.owner, client) {
+		if matches(j.owner, j.scene, client) {
 			m.stop(client)
 		}
 	}

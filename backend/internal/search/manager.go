@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -60,11 +61,19 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 func (m *Manager) call(ctx context.Context, method, path string, body, out any) error {
-	data, e := json.Marshal(body)
-	if e != nil {
-		return e
+	// Limit individual round trips even during long-running background
+	// syncs. A stalled status request must not hold the writer for minutes.
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	var payload io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		payload = bytes.NewReader(data)
 	}
-	req, e := http.NewRequestWithContext(ctx, method, m.url+path, bytes.NewReader(data))
+	req, e := http.NewRequestWithContext(ctx, method, m.url+path, payload)
 	if e != nil {
 		return e
 	}

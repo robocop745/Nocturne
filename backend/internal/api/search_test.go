@@ -108,6 +108,30 @@ func TestSearchIntegration(t *testing.T) {
 			t.Fatal(raw)
 		}
 	}
+	// A warm revision alone is not proof of connectivity.
+	// Simulate a service which goes down after a successful index swap.
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/search"):
+			w.WriteHeader(503)
+		case strings.HasPrefix(r.URL.Path, "/tasks/"):
+			fmt.Fprint(w, `{"status":"succeeded"}`)
+		default:
+			fmt.Fprint(w, `{"taskUid":1}`)
+		}
+	}))
+	defer endpoint.Close()
+	s.index = search.New(pool, endpoint.URL, "")
+	// Use an already synchronized catalog without changes. This second
+	// manager exercises the same warm-index code path in isolation.
+	if err := s.index.Sync(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	check("", 1)
+	check("unseen=1", 1)
+	check("missing=trickplay", 1)
+	check("favorite=1", 0)
+	call("search?q=Aurora", "", 503)
 	// A cold or rebuilding index must not block unfiltered browsing. The SQL
 	// path must keep the same allow/deny rules, counts and signed covers.
 	s.index = search.New(pool, "http://127.0.0.1:1", "")
@@ -215,6 +239,12 @@ func TestSearchIntegration(t *testing.T) {
 	}
 	if json.Unmarshal([]byte(call(fmt.Sprintf("performers/%d?set_page=2", p), "", 200)), &paged) != nil || paged.SetCount != 37 || len(paged.Sets) != 1 {
 		t.Fatal("profile page")
+	}
+	if json.Unmarshal([]byte(call("photos?page=3", "", 200)), &paged) != nil || paged.Total != 37 || len(paged.Sets) != 0 {
+		t.Fatal("missing total beyond last page", paged)
+	}
+	if json.Unmarshal([]byte(call(fmt.Sprintf("performers/%d?set_page=3", p), "", 200)), &paged) != nil || paged.SetCount != 37 || len(paged.Sets) != 0 {
+		t.Fatal("missing profile total beyond last page", paged)
 	}
 	if json.Unmarshal([]byte(call("home", "", 200)), &paged) != nil || len(paged.Sets) != 20 {
 		t.Fatal("home limit")

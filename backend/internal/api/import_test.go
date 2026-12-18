@@ -43,7 +43,8 @@ func TestWhisparr(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer pool.Exec("DELETE FROM sessions WHERE digest=$1", digest(session))
-	var incomplete, partialGenres, offline atomic.Bool
+	var incomplete, partialGenres, offline, removed88 atomic.Bool
+	var calls88 atomic.Int32
 	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Api-Key") != "secret" {
 			w.WriteHeader(401)
@@ -63,7 +64,13 @@ func TestWhisparr(t *testing.T) {
 			fmt.Fprint(w, "["+m+",{\"id\":66,\"hasFile\":false}]")
 		case "/api/v3/movie/42":
 			fmt.Fprint(w, m)
+		case "/api/v3/movie/901":
+			fmt.Fprint(w, `{"id":901,"hasFile":false,"movieFileId":4}`)
 		case "/api/v3/movie/88":
+			if calls88.Add(1) == 1 || removed88.Load() {
+				fmt.Fprint(w, `{"id":88,"hasFile":false}`)
+				return
+			}
 			fmt.Fprint(w, `{"id":88,"title":"Link","hasFile":true,"movieFile":{"path":"/data/Library/link.mp4"},"performerForeignIds":["person88"],"performerNames":["Test Cast"],"images":[{"coverType":"screenshot","url":"/screenshot"}]}`)
 		case "/api/v3/credit":
 			if r.URL.Query().Get("movieId") != "88" || offline.Load() {
@@ -170,14 +177,50 @@ func TestWhisparr(t *testing.T) {
  INSERT INTO webhook_inbox(instance_id,movie_id,file_id,event) VALUES ($1,901,3,'MovieFileDelete'),($1,902,3,'MovieFileDelete')`, id); err != nil {
 		t.Fatal(err)
 	}
+	worker.Report(t.Context(), id, 901, "Photo", "/media/keep.jpg", "read")
 	worker.Recover(t.Context())
 	wait()
 	var recovered bool
 	if err := pool.QueryRow(`SELECT NOT EXISTS(SELECT FROM webhook_inbox) AND EXISTS(SELECT FROM scenes WHERE instance_id=$1 AND whisparr_id=901) AND NOT EXISTS(SELECT FROM scenes WHERE instance_id=$1 AND whisparr_id=902)`, id).Scan(&recovered); err != nil || !recovered {
 		t.Fatal("webhook recovery", err)
 	}
-	if _, err := pool.Exec("DELETE FROM scenes WHERE instance_id=$1 AND whisparr_id=901", id); err != nil {
+	if !strings.Contains(call("GET", "/api/admin/issues", "", 200), "keep.jpg") {
+		t.Fatal("stale delete erased other issues")
+	}
+	// A contradictory response is no proof of removal. Resume the last
+	// attempt and discard only its diagnostic, retaining the current file.
+	if _, err := pool.Exec(`INSERT INTO webhook_inbox(instance_id,movie_id,file_id,event,attempts)
+ VALUES($1,901,0,'MovieFileDelete',3)`, id); err != nil {
 		t.Fatal(err)
+	}
+	worker.Recover(t.Context())
+	for until := time.Now().Add(5 * time.Second); worker.Status().Running && time.Now().Before(until); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	var failedID int64
+	if err := pool.QueryRow(`SELECT w.id FROM webhook_inbox w JOIN scenes s ON s.instance_id=w.instance_id AND s.whisparr_id=w.movie_id
+ WHERE w.instance_id=$1 AND w.movie_id=901 AND w.failed AND w.failure_reason='file_pending' AND s.file_id=4`, id).Scan(&failedID); err != nil {
+		t.Fatal("ambiguous deletion", err)
+	}
+	call("POST", "/api/admin/retry", fmt.Sprintf(`{"instance_id":%d,"movie_id":901,"delivery_id":%d,"dismiss":true}`, id, failedID), 204)
+	// Terminal failures retain the original event, independent of other
+	// issues. A manual retry cannot be replayed twice or change its target.
+	var delivery int64
+	if err := pool.QueryRow(`INSERT INTO webhook_inbox(instance_id,movie_id,file_id,event,failed,attempts)
+ VALUES($1,901,4,'MovieFileDelete',true,4) RETURNING id`, id).Scan(&delivery); err != nil {
+		t.Fatal(err)
+	}
+	if data := call("GET", "/api/admin/issues", "", 200); !strings.Contains(data, fmt.Sprintf(`"delivery_id":%d`, delivery)) {
+		t.Fatal(data)
+	}
+	retryBody := fmt.Sprintf(`{"instance_id":%d,"movie_id":901,"delivery_id":%d}`, id, delivery)
+	call("POST", "/api/admin/retry", fmt.Sprintf(`{"instance_id":%d,"movie_id":902,"delivery_id":%d,"dismiss":true}`, id, delivery), 404)
+	call("POST", "/api/admin/retry", retryBody, 202)
+	wait()
+	call("POST", "/api/admin/retry", retryBody, 409)
+	if err := pool.QueryRow(`SELECT NOT EXISTS(SELECT FROM scenes WHERE instance_id=$1 AND whisparr_id=901)
+ AND NOT EXISTS(SELECT FROM webhook_inbox WHERE instance_id=$1) AND NOT EXISTS(SELECT FROM media_issues WHERE instance_id=$1 AND movie_id=901)`, id).Scan(&recovered); err != nil || !recovered {
+		t.Fatal("failed delete was not retried", err)
 	}
 	call("POST", hook, `{"eventType":"Test"}`, 204)
 	call("PUT", base, body, 200)
@@ -216,7 +259,7 @@ func TestWhisparr(t *testing.T) {
 	}
 	call("POST", hook, `{"eventType":"Download","movie":{"id":88}}`, 202)
 	wait()
-	if worker.Status().Processed != 1 {
+	if worker.Status().Processed != 1 || calls88.Load() != 2 {
 		t.Fatal(worker.Status())
 	}
 	call("POST", "/api/admin/inventory", "{}", 202)
@@ -257,6 +300,51 @@ func TestWhisparr(t *testing.T) {
 		return ids
 	}
 	beforeOutage := snapshot()
+	var linked int64
+	if err := pool.QueryRow("SELECT id FROM scenes WHERE instance_id=$1 AND whisparr_id=88", id).Scan(&linked); err != nil {
+		t.Fatal(err)
+	}
+	var linkedScene struct{ Sets []photoSet }
+	if err := json.Unmarshal([]byte(call("GET", fmt.Sprintf("/api/scenes/%d", linked), "", 200)), &linkedScene); err != nil {
+		t.Fatal(err)
+	}
+	firstPicture := linkedScene.Sets[0].Pictures[0]
+	linkedPath := root + "/PictURES/" + firstPicture.RelativePath
+	call("GET", firstPicture.View, "", 200)
+	if err := os.Rename(linkedPath, linkedPath+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("offline", linkedPath); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "/api/admin/photos", "{}", 202)
+	wait()
+	if worker.PhotoStatus().Failed != 1 || snapshot() != beforeOutage || !strings.Contains(call("GET", "/api/admin/issues", "", 200), firstPicture.RelativePath) {
+		t.Fatal("nested link failure unreported")
+	}
+	if err := os.WriteFile(root+"/PictURES/offline", []byte("not an image"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "/api/admin/photos", "{}", 202)
+	wait()
+	if worker.PhotoStatus().Failed != 1 || snapshot() != beforeOutage {
+		t.Fatal("failed substitution removed picture")
+	}
+	call("GET", firstPicture.View, "", 404)
+	call("GET", firstPicture.Original, "", 404)
+	call("GET", firstPicture.Thumbnail, "", 200)
+	if err := os.Remove(root + "/PictURES/offline"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(linkedPath+".old", linkedPath); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "/api/admin/photos", "{}", 202)
+	wait()
+	if worker.PhotoStatus().Failed != 0 || strings.Contains(call("GET", "/api/admin/issues", "", 200), firstPicture.RelativePath) {
+		t.Fatal("nested link issue persisted")
+	}
+	call("GET", firstPicture.View, "", 200)
 	if err := os.Rename(root+"/PictURES", root+"/offline"); err != nil {
 		t.Fatal(err)
 	}
@@ -301,8 +389,14 @@ func TestWhisparr(t *testing.T) {
 	if issues := call("GET", "/api/admin/issues", "", 200); strings.Contains(issues, "link.mp4") {
 		t.Fatal(issues)
 	}
+	call("POST", hook, `{"eventType":"MovieFileDelete","movie":{"id":88}}`, 202)
+	wait()
+	checkEros()
+	call("GET", fmt.Sprintf("/api/scenes/%d", linked), "", 200)
+	removed88.Store(true)
 	call("POST", hook, `{"eventType":"MovieFileDelete","movie":{"id":88},"movieFile":{"id":0}}`, 202)
 	wait()
+	call("GET", fmt.Sprintf("/api/scenes/%d", linked), "", 404)
 	call("POST", library, `{"path":"/media"}`, 204)
 	call("POST", base+"/sync", body, 202)
 	wait()
@@ -327,6 +421,13 @@ func TestWhisparr(t *testing.T) {
 	if !strings.Contains(failures, "ffprobe") || !strings.Contains(failures, "http_404") || !strings.Contains(failures, "Rename") {
 		t.Fatal(failures)
 	}
+	var failedDelivery int64
+	if err := pool.QueryRow("SELECT id FROM webhook_inbox WHERE failed AND movie_id=78 AND instance_id=$1", id).Scan(&failedDelivery); err != nil {
+		t.Fatal(err)
+	}
+	dismiss := fmt.Sprintf(`{"instance_id":%d,"movie_id":78,"delivery_id":%d,"dismiss":true}`, id, failedDelivery)
+	call("POST", "/api/admin/retry", dismiss, 204)
+	call("POST", "/api/admin/retry", dismiss, 404)
 	// A missing instance must not prevent the remaining library from importing.
 	if !worker.Scan([]int64{-1, id}) {
 		t.Fatal("scan not accepted")
@@ -383,9 +484,23 @@ func TestWhisparr(t *testing.T) {
 	if _, e = pool.Exec("INSERT INTO scene_tags VALUES($1,$2)", sid, tag); e != nil {
 		t.Fatal(e)
 	}
+	// Reimporting unchanged metadata must not rewrite either join table.
+	linkVersions := func() string {
+		var versions string
+		if err := pool.QueryRow(`SELECT string_agg(version,',' ORDER BY version) FROM (
+ SELECT 't'||tag_id||':'||xmin::text AS version FROM scene_tags WHERE scene_id=$1
+ UNION ALL SELECT 'p'||performer_id||':'||xmin::text FROM scene_performers WHERE scene_id=$1) a`, sid).Scan(&versions); err != nil {
+			t.Fatal(err)
+		}
+		return versions
+	}
+	beforeLinks := linkVersions()
 	for _, event := range []string{"Download", "Rename"} {
 		call("POST", hook, fmt.Sprintf(`{"eventType":%q,"movie":{"id":42}}`, event), 202)
 		wait()
+	}
+	if linkVersions() != beforeLinks {
+		t.Fatal("unchanged links were rewritten")
 	}
 	if worker.Status().Scan != last {
 		t.Fatal("webhook replaced manual status")
@@ -757,6 +872,15 @@ func TestWhisparr(t *testing.T) {
 	set := gallery.Sets[0]
 	if call("GET", set.Pictures[0].Original, "", 200) != string(img) {
 		t.Fatal("original changed")
+	}
+	// Existing manual albums did not store their verified fingerprint.
+	if _, err := pool.Exec("UPDATE pictures SET fingerprint=NULL WHERE id=$1", set.Pictures[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	call("GET", set.Pictures[0].View, "", 200)
+	var upgraded bool
+	if err := pool.QueryRow("SELECT fingerprint IS NOT NULL FROM pictures WHERE id=$1", set.Pictures[0].ID).Scan(&upgraded); err != nil || !upgraded {
+		t.Fatal("legacy album verification", err)
 	}
 	label := readID(call("POST", "/api/labels", `{"action":"create","name":"Travel","shared":true}`, 200))
 	defer pool.Exec("DELETE FROM tags WHERE id=$1", label)

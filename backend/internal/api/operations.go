@@ -80,12 +80,39 @@ func (s *server) operationRoutes(a chi.Router) {
 		var in struct {
 			Instance int64 `json:"instance_id"`
 			Movie    int64 `json:"movie_id"`
+			Delivery int64 `json:"delivery_id"`
+			Dismiss  bool  `json:"dismiss"`
 		}
 		if !decode(w, r, &in) {
 			return
 		}
-		if in.Instance <= 0 || in.Movie <= 0 {
+		if in.Instance <= 0 || in.Movie <= 0 || in.Delivery < 0 || (in.Dismiss && in.Delivery == 0) {
 			w.WriteHeader(400)
+			return
+		}
+		if in.Dismiss {
+			result, err := s.db.ExecContext(r.Context(), "DELETE FROM webhook_inbox WHERE id=$1 AND instance_id=$2 AND movie_id=$3 AND failed", in.Delivery, in.Instance, in.Movie)
+			if err != nil {
+				w.WriteHeader(503)
+				return
+			}
+			if n, _ := result.RowsAffected(); n != 1 {
+				w.WriteHeader(404)
+				return
+			}
+			w.WriteHeader(204)
+			return
+		}
+		if s.importer == nil || s.importer.Vault == nil {
+			w.WriteHeader(503)
+			return
+		}
+		if in.Delivery > 0 {
+			if !s.importer.Retry(r.Context(), in.Instance, in.Movie, in.Delivery) {
+				w.WriteHeader(409)
+				return
+			}
+			w.WriteHeader(202)
 			return
 		}
 		var exists bool
@@ -93,7 +120,7 @@ func (s *server) operationRoutes(a chi.Router) {
 			w.WriteHeader(404)
 			return
 		}
-		if s.importer == nil || !s.importer.Start(in.Instance, in.Movie, 0, "Retry") {
+		if !s.importer.Start(in.Instance, in.Movie, 0, "Retry") {
 			w.WriteHeader(409)
 			return
 		}

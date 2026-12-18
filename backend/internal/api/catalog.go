@@ -372,7 +372,8 @@ func (c catalog) find(suggest bool) (any, error) {
 	if e = rows.Err(); e != nil {
 		return nil, e
 	}
-	if !suggest && !plain && f.ScopedOnly() && !index.Ready(c.revision) {
+	scoped := !suggest && !plain && f.ScopedOnly()
+	if scoped && !index.Ready(c.revision) {
 		index.Changed()
 		return c.browse(facets, f.Page, ids)
 	}
@@ -385,13 +386,16 @@ func (c catalog) find(suggest bool) (any, error) {
 	// an older indexed flag while the scanner is publishing a batch.
 	f.Pictures = false
 	searchCtx := ctx
-	if plain {
+	if plain || scoped {
 		// Leave time for the SQL fallback within the HTTP write deadline.
 		var cancel context.CancelFunc
 		searchCtx, cancel = context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 	}
 	res, e := index.Find(searchCtx, f, ids, false)
+	if e != nil && scoped && ctx.Err() == nil {
+		return c.browse(facets, f.Page, ids)
+	}
 	if e != nil && plain && ctx.Err() == nil {
 		return c.browse(facets, f.Page, nil)
 	}

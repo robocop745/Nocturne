@@ -125,14 +125,37 @@ func TestPreviewInventory(t *testing.T) {
 	defer pool.Exec("UPDATE preview_control SET paused=false")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	trickplay.Start(ctx, pool, t.TempDir(), t.TempDir(), nil, 1, false)
+	cache := t.TempDir()
+	root := t.TempDir()
+	trickplay.Start(ctx, pool, root, cache, nil, 1, false)
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); {
 		var missing bool
 		if err = pool.QueryRow("SELECT NOT EXISTS(SELECT FROM preview_ready WHERE scene_id=$1)", id).Scan(&missing); err != nil {
 			t.Fatal(err)
 		}
 		if missing {
-			return
+			cancel()
+			for _, ext := range []string{".vtt", ".webp"} {
+				if err := os.WriteFile(cache+"/missing"+ext, []byte("restored"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// A second pass must find the cache even with the media mount offline.
+			retry, stop := context.WithCancel(t.Context())
+			defer stop()
+			trickplay.Start(retry, pool, root, cache, nil, 1, false)
+			for time.Now().Before(end) {
+				var ready bool
+				if err = pool.QueryRow(`SELECT EXISTS(SELECT FROM preview_ready WHERE scene_id=$1 AND cache_key='missing')
+ AND NOT EXISTS(SELECT FROM preview_inventory WHERE scene_id=$1)`, id).Scan(&ready); err != nil {
+					t.Fatal(err)
+				}
+				if ready {
+					return
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			t.Fatal("restored cache not rediscovered")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

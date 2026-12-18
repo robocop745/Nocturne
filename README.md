@@ -26,9 +26,11 @@ Nocturne ist eine selbst gehostete Streaming- und Fotogalerie-Plattform für **W
 
 ## Update nach dem [Code-Review](review.md)
 
-Vor dem Update die Datenbank sichern. Backend und Frontend neu bauen und aktualisieren, das Backend zuerst. Die Migrationen 012 und 013 laufen beim Backend-Start automatisch. Die bisherigen Einstellungen für CPU, NVIDIA und Trickplay bleiben gültig.
+Vor dem Update die Datenbank sichern. Backend und Frontend neu bauen und aktualisieren, das Backend zuerst. Ausgehend von `5634b6a` laufen die Migrationen 014 bis 016 beim Backend-Start automatisch. Die Einstellungen für CPU, NVIDIA und Trickplay bleiben gültig. Ein manueller Vollscan, ein Neuaufbau des Suchindex oder eine Neuerzeugung aller Vorschauen ist für dieses Update nicht erforderlich.
 
-Vorhandene Vorschauen werden einmal im Hintergrund erfasst. Währenddessen kann **Fehlendes Trickplay** noch zu viele Treffer anzeigen. Ein manueller Vollscan oder eine Neuerzeugung aller Vorschauen ist dafür unnötig. Der laufende Abgleich prüft alle 30 Minuten die registrierten Cache-Dateien. Änderungen am Quellvideo werden beim Import oder bei der Wiedergabe geprüft.
+- **Whisparr.** Fehlt im Löschereignis die Datei-ID, fragt Nocturne den aktuellen Stand bei Whisparr ab. Bei unklarer Antwort bleibt die Szene erhalten. Unter **Administration → Meldungen** kannst du fehlgeschlagene Webhooks nach der Fehlerbehebung erneut ausführen. **Webhook verwerfen** entfernt nur den Auftrag samt Meldung. Das ist sinnvoll, wenn das Ereignis inzwischen überholt ist.
+- **Fotos.** Hat sich eine Datei hinter einem bekannten Pfad geändert, bleiben Vollansicht und Download bis zur erneuten Prüfung gesperrt. Für automatisch erkannte Sets unter **Wartung** den Foto-Scan starten. Bei älteren manuellen Alben prüft Nocturne fehlende Dateimerkmale beim ersten Abruf anhand des gespeicherten Vorschaubilds. Bei abweichendem Inhalt die Zuordnung im Album prüfen.
+- **Trickplay.** Der Hintergrundabgleich prüft alle 30 Minuten die registrierten Cache-Dateien und findet nach einem vorübergehenden Ausfall wieder verfügbare Vorschauen. Während der Bestandsaufnahme kann **Fehlendes Trickplay** noch zu viele Treffer anzeigen. Änderungen am Quellvideo werden beim Import oder bei der Wiedergabe geprüft.
 
 ## Navigation und Kartenansicht
 
